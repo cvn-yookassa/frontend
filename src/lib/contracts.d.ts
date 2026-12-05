@@ -15,8 +15,8 @@ export type Session = { "active_tenant": string | null; "memberships": Array<Mem
 export type Switch = { "target_tenant_ref": string };
 export type Period = { "from": string; "to": string };
 export type Filter = { "reason_codes"?: Array<string> };
-export type Scan = { "kind": "scan_exceptions"; "period": PeriodChoice; "filters"?: Filter };
-export type CommandRun = { "command_id": string; "period"?: PeriodChoice };
+export type Scan = { "kind": "scan_exceptions"; "period": PeriodChoice; "filters"?: Filter; "request_text"?: string };
+export type CommandRun = { "command_id": string; "period"?: PeriodChoice; "request_text"?: string };
 export type RunCreated = { "run_id": string; "state": "QUEUED"; "poll_after_ms": number };
 export type Coverage = { "source": string; "status": "complete" | "partial" | "unavailable"; "checked_at": string; "reason_code"?: string };
 export type Totals = { "eligible_orders": number | null; "checked_orders": number; "exception_orders": number };
@@ -116,6 +116,7 @@ export interface Operations {
 "GET /v1/profiles": {input: undefined; output: ProfileView};
 "POST /v1/profiles": {input: ProfileIn; output: Profile};
 "POST /v1/runs": {input: RunIn; output: RunCreated};
+"GET /v1/runs": {input: undefined; output: Array<{ "id": string; "name": string; "time": string }>};
 "GET /v1/runs/{id}": {input: undefined; output: Run};
 "GET /v1/cases/{id}": {input: undefined; output: Case};
 "POST /v1/cases/{id}/intents": {input: PrepareIn; output: Prepared};

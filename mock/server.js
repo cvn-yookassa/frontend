@@ -135,7 +135,7 @@ function dispatch(s, path, method, b, h, q) {
         }[o.expected] || "MANUAL_REVIEW",
       ],
     }));
-  if (path === "/v1/mock/history") {
+  if (path === "/v1/runs" && !write) {
     if (!d.seeded) {
       d.seeded = true;
       for (const [i, name] of [

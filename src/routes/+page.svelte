@@ -189,7 +189,7 @@
     sess = await operation("GET /v1/session", {}, undefined);
     if (!sess.memberships.length || !sess.active_tenant) return login();
     commands = await api("/v1/commands");
-    if (demo) history = await api("/v1/mock/history");
+    history = await api("/v1/runs");
     const url = new URL(location.href);
     if (url.searchParams.has("login")) return login();
     if (url.searchParams.has("intent")) {
@@ -287,7 +287,7 @@
     history = [];
     homeRun = null;
     commands = await api("/v1/commands");
-    if (demo) history = await api("/v1/mock/history");
+    history = await api("/v1/runs");
     await loadHomeRun();
     toast.success("Магазин переключён", { description: storeName });
   }
@@ -367,7 +367,7 @@
         ...(command
           ? { command_id: command }
           : { kind: "scan_exceptions", period }),
-        ...(demo ? { request_text: text } : {}),
+        request_text: text.slice(0, 2000),
       });
       if (token !== epoch) return;
       const e = await openRun(r.run_id, r.poll_after_ms);
