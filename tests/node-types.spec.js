@@ -14,8 +14,8 @@ test("Карточка показывает связи, смена типа со
   await page.getByRole("button", { name: "Настройки магазина" }).click();
   await page.getByRole("tab", { name: "Сценарий" }).click();
   const card = page.locator('.svelte-flow__node[data-id="analysis"]');
-  await expect(card).toContainText("evidence ← Проблемные заказы · summary");
-  await expect(card).toContainText("Ответ пользователю");
+  await expect(card).toContainText("evidence");
+  await expect(card).not.toContainText("Далее");
   await page.getByLabel("Перейти к узлу").selectOption("analysis");
   const type = page.getByRole("combobox", { name: "Тип узла", exact: true });
   await type.selectOption("read");
@@ -29,7 +29,6 @@ test("Карточка показывает связи, смена типа со
   await page.getByLabel("Модель узла").selectOption("demo-text");
   await page.getByLabel("Промпт", { exact: true }).fill("Ответ по заказу");
   await expect(card).toContainText("Ответ по заказу");
-  await page.getByRole("button", { name: "Сохранить в черновик" }).click();
   await expect(
     page.getByText("Черновик сохранён", { exact: true }),
   ).toBeVisible();

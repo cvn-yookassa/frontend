@@ -69,22 +69,39 @@ test("Граф — конфликт черновиков двух вкладок
     await tab.getByRole("button", { name: "Настройки магазина" }).click();
     await tab.getByRole("tab", { name: "Сценарий" }).click();
     await tab.getByLabel("Рабочий процесс").selectOption("order_triage");
-    await tab.getByLabel("Редактируемый узел").waitFor();
+    await tab.locator(".workflow-inspector").waitFor();
   }
-  await page.getByRole("button", { name: "Сохранить черновик графа" }).click();
+  const start = await page
+    .locator('.svelte-flow__node[data-id="start"]')
+    .boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    start.x + start.width / 2 + 30,
+    start.y + start.height / 2 + 15,
+    { steps: 5 },
+  );
+  await page.mouse.up();
   await expect(
     page.getByRole("status").filter({ hasText: "Черновик сохранён" }),
   ).toBeVisible();
   await other.getByText("Добавить узел", { exact: true }).click();
   await other.getByRole("button", { name: "Добавить · Ответ" }).click();
-  const local = await other.getByLabel("Редактируемый узел").inputValue();
-  await other.getByRole("button", { name: "Сохранить черновик графа" }).click();
+  const local = await other
+    .locator(".workflow-inspector")
+    .getAttribute("data-node-id");
   await expect(
     other.getByRole("status").filter({ hasText: "Версия изменилась" }),
   ).toBeVisible();
-  await expect(other.getByLabel("Редактируемый узел")).toHaveValue(local);
+  await expect(other.locator(".workflow-inspector")).toHaveAttribute(
+    "data-node-id",
+    local,
+  );
   await other
     .getByRole("button", { name: "Загрузить сохранённую версию" })
     .click();
-  await expect(other.getByLabel("Редактируемый узел")).toHaveValue("start");
+  await expect(other.locator(".workflow-inspector")).toHaveAttribute(
+    "data-node-id",
+    "start",
+  );
 });

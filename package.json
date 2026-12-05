@@ -30,6 +30,7 @@
     "@ui-sdk/core": "^0.1.0-beta.24",
     "@ui-sdk/svelte": "^0.1.0-beta.24",
     "@xyflow/svelte": "^2.0.3",
+    "jmespath": "0.16.0",
     "lucide-svelte": "^1.0.1",
     "svelte": "^5.60.2",
     "vite": "^8.4.1"

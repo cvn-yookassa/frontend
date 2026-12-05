@@ -19,7 +19,6 @@ test("Владелец меняет вход и промпт узла, чат в
   await expect(canvas).toBeVisible();
   expect((await canvas.boundingBox()).width).toBeGreaterThan(1250);
   await page.getByLabel("Перейти к узлу").selectOption("analysis");
-  await page.getByLabel("Редактируемый узел").selectOption("analysis");
   await page.getByLabel("Модель узла").selectOption("demo-json");
   await page
     .getByLabel("Вход evidence", { exact: true })
@@ -33,7 +32,6 @@ test("Владелец меняет вход и промпт узла, чат в
   await prompt.press("End");
   await page.getByRole("button", { name: "Вставить вход evidence" }).click();
   await expect(prompt).toHaveValue("Проверка обращения: {{evidence}}");
-  await page.getByRole("button", { name: "Сохранить в черновик" }).click();
   await expect(
     page.getByText("Черновик сохранён", { exact: true }),
   ).toBeVisible();

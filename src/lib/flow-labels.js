@@ -57,16 +57,18 @@ export function nodeDetails(data) {
     return { description: "Получает сообщение из диалога", output: "text" };
   if (data.kind === "read")
     return {
-      description: {
-        request: "Читает текст сообщения",
-        orders_find_exceptions: "Отбирает заказы с расхождениями",
-        order_get: "Загружает заказы магазина",
-        payments_get: "Читает статусы оплат",
-        stock_get: "Проверяет резервы по заказам",
-        refunds_get: "Отбирает обращения на возврат",
-        totals: "Собирает итоги проверки",
-        warehouse_external: "Запрашивает резервы внешнего склада",
-      }[data.ref],
+      description:
+        data.query ??
+        {
+          request: "Читает текст сообщения",
+          orders_find_exceptions: "Отбирает заказы с расхождениями",
+          order_get: "Загружает заказы магазина",
+          payments_get: "Читает статусы оплат",
+          stock_get: "Проверяет резервы по заказам",
+          refunds_get: "Отбирает обращения на возврат",
+          totals: "Собирает итоги проверки",
+          warehouse_external: "Запрашивает резервы внешнего склада",
+        }[data.ref],
       output: data.ref === "request" ? "text" : "items, summary",
     };
   if (data.kind === "ai")

@@ -112,7 +112,7 @@ test("Beta: склад, публикация графа и модель", async 
   await page.getByRole("button", { name: "Настройки магазина" }).click();
   await page.getByRole("tab", { name: "Сценарий" }).click();
   await page.getByLabel("Рабочий процесс").selectOption("order_triage");
-  const editor = page.getByLabel("Редактируемый узел"),
+  const editor = page.getByLabel("Перейти к узлу"),
     verify = page.getByRole("button", { name: "Проверить черновик" }),
     publish = page.getByRole("button", { name: "Опубликовать", exact: true });
   await page.getByRole("button", { name: "Проверить сценарий" }).click();
@@ -123,7 +123,9 @@ test("Beta: склад, публикация графа и модель", async 
     await page
       .getByRole("button", { name: "Добавить · " + kind, exact: true })
       .click();
-    const id = await editor.inputValue();
+    const id = await page
+      .locator(".workflow-inspector")
+      .getAttribute("data-node-id");
     await page
       .getByRole("combobox", { name: kind, exact: true })
       .selectOption(ref);
@@ -137,13 +139,24 @@ test("Beta: склад, публикация графа и модель", async 
   await expect(publish).toHaveCount(0);
   const cond = await add("Условие", "warehouse_available");
   const manual = await add("Ответ", "manual_review");
-  await editor.selectOption(read);
-  await page.getByLabel("Переход · Далее").selectOption(cond);
+  await page.getByRole("button", { name: "Закрыть свойства" }).click();
+  await page.locator(".svelte-flow__controls-fitview").click();
+  async function wire(source, port, target) {
+    await page
+      .locator(
+        `.svelte-flow__handle[data-nodeid="${source}"][data-handleid="${port}"]`,
+      )
+      .dragTo(
+        page.locator(
+          `.svelte-flow__handle.target[data-nodeid="${target}"]:not([data-handleid])`,
+        ),
+      );
+  }
+  await wire(read, "next", cond);
+  await wire(cond, "yes", "no");
+  await wire(cond, "no", manual);
+  await wire("q", "no", read);
   await editor.selectOption(cond);
-  await page.getByLabel("Переход · Да").selectOption("no");
-  await page.getByLabel("Переход · Нет").selectOption(manual);
-  await editor.selectOption("q");
-  await page.getByLabel("Переход · Нет").selectOption(read);
   await page.getByRole("button", { name: "Проверить сценарий" }).click();
   await page.getByLabel("Тестовый заказ").selectOption("snap_b32");
   await verify.click();
@@ -193,7 +206,14 @@ test("Beta: склад, публикация графа и модель", async 
   ).toBeVisible();
   await page.getByRole("tab", { name: "Сценарий" }).click();
   await editor.selectOption(cond);
-  await expect(page.getByLabel("Переход · Нет")).toHaveValue(manual);
+  const graph = await (
+    await page.request.get("/v1/response-flows/order_triage")
+  ).json();
+  expect(graph.draft.definition.edges).toContainEqual({
+    from: cond,
+    port: "no",
+    to: manual,
+  });
   await page.getByRole("button", { name: "Новый диалог", exact: true }).click();
   await scan(page);
   await page.getByRole("button", { name: /B32/ }).click();

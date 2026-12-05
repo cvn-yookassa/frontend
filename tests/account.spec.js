@@ -133,6 +133,17 @@ test("Владелец сохраняет лимит в рублях и види
   await page.getByRole("button", { name: "Новый диалог" }).click();
   await profile();
   await expect(limit).toHaveValue("4500.5");
+  const history = page.getByLabel("Событий истории в разборе");
+  await expect(history).toBeHidden();
+  await page.getByText("Дополнительно", { exact: true }).click();
+  await history.fill("18");
+  await history.press("Tab");
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get("/v1/evidence/policy")).json()).depth,
+    )
+    .toBe(18);
 });
 
 test("Интервалы полей и действий владельца на трёх ширинах", async ({

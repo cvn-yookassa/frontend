@@ -1,3 +1,7 @@
+<script module>
+  const pendingDrafts = new Map();
+</script>
+
 <script>
   import { Button } from "@ui-sdk/svelte/button";
   import { SvelteFlow, Background, Controls, MiniMap } from "@xyflow/svelte";
@@ -7,8 +11,9 @@
   import { CirclePlay, Plus, Trash2, Upload } from "lucide-svelte";
   import { ms } from "./motion.svelte.js";
   import { ui, cx } from "./ui.js";
-  import { request } from "./api";
+  import { request, contextVersion } from "./api";
   import { defaultTriage } from "./default-triage.js";
+  import ReadEditor from "./ReadEditor.svelte";
   import NodePrompt from "./NodePrompt.svelte";
   import FitGraph from "./FitGraph.svelte";
   let canvas = $state();
@@ -16,7 +21,7 @@
   import { kinds, labels, refs, ports, portLabel } from "./flow-labels";
   import { dataSources } from "./agent-workflows";
   let showActions = $state(false);
-  let { workflow, warehouseSettings } = $props();
+  let { workflow, warehouseSettings, workflowChoice } = $props();
   const agent = $derived(workflow !== "order_triage");
   const url = $derived(
     "/v1/response-flows/" + (agent ? "agent-" + workflow : workflow),
@@ -83,30 +88,7 @@
       nodes.map((n) => [n.id, n.data.name || labels[n.data.ref] || n.id]),
     ),
   );
-  setContext("workflow-links", (id) => {
-    const name = (id) => canvasLabels.get(id) || id;
-    const outgoing = edges
-      .filter((e) => e.source === id)
-      .map(
-        (e) =>
-          (e.sourceHandle === "next" ? "" : portLabel[e.sourceHandle] + " → ") +
-          name(e.target),
-      );
-    const readers = nodes.flatMap((n) =>
-      Object.entries(n.data.inputs || {})
-        .filter(([, p]) => p?.split(".")[0] === id)
-        .map(([key, p]) => p.split(".")[1] + " → " + name(n.id) + " · " + key),
-    );
-    return {
-      active: inspector && selected === id,
-      outgoing,
-      readers,
-      describe: (path) => {
-        const [source, field] = path.split(".");
-        return name(source) + (field ? " · " + field : "");
-      },
-    };
-  });
+  setContext("workflow-active", (id) => inspector && selected === id);
   let definition = $derived({
     version: agent ? 2 : 1,
     entry,
@@ -133,11 +115,85 @@
     source: from,
     sourceHandle: port,
     target: to,
+    markerEnd: { type: "arrowclosed" },
     label: port === "next" ? undefined : portLabel[port],
+  });
+  const sessionVersion = contextVersion();
+  const writeKey = sessionVersion + ":" + untrack(() => url);
+  let stored = "",
+    desired = "",
+    saving,
+    timer;
+  let saveStatus = $state(""),
+    saveError = $state(false);
+  const content = $derived(JSON.stringify({ definition, layout }));
+  function flush(force = false) {
+    clearTimeout(timer);
+    if (saving) return saving;
+    if (conflict || sessionVersion !== contextVersion())
+      return Promise.reject(
+        new Error("Контекст или версия сценария изменились."),
+      );
+    if (!desired || (desired === stored && !(force && !draft)))
+      return Promise.resolve();
+    const task = (async () => {
+      do {
+        if (sessionVersion !== contextVersion())
+          throw new Error("Контекст сменился.");
+        const body = desired;
+        saveStatus = "Сохранение…";
+        saveError = false;
+        const result = await request(url + "/draft", JSON.parse(body), {
+          method: "PUT",
+          headers: draft
+            ? { "If-Match": '"' + draft + '"' }
+            : { "If-None-Match": "*" },
+        });
+        draft = result.revision;
+        stored = body;
+        preview = null;
+        verified = "";
+      } while (desired !== stored);
+      saveStatus = "Черновик сохранён";
+    })()
+      .catch((e) => {
+        conflict = e.status === 412;
+        saveError = true;
+        saveStatus = conflict
+          ? "Версия изменилась. Ваши правки остаются в редакторе."
+          : "Не удалось сохранить черновик: " + e.message;
+        throw e;
+      })
+      .finally(() => {
+        saving = null;
+        if (pendingDrafts.get(writeKey) === task)
+          pendingDrafts.delete(writeKey);
+      });
+    saving = task;
+    pendingDrafts.set(writeKey, task);
+    return task;
+  }
+  $effect(() => {
+    const body = content;
+    if (!ready) return;
+    untrack(() => {
+      desired = body;
+      if (conflict) return;
+      if (body === stored && !saving) {
+        clearTimeout(timer);
+        saveStatus = "";
+        saveError = false;
+        return;
+      }
+      saveStatus = "Изменения сохраняются…";
+      clearTimeout(timer);
+      timer = setTimeout(() => flush().catch(() => {}), 350);
+    });
   });
   async function load() {
     busy = true;
     try {
+      await pendingDrafts.get(writeKey)?.catch(() => {});
       const result = await request(url),
         version = result.draft || result.published,
         graph = version?.definition || defaultTriage;
@@ -171,6 +227,9 @@
       verified = "";
       conflict = false;
       message = "";
+      stored = desired = content;
+      saveStatus = "";
+      saveError = false;
       ready = true;
     } catch (e) {
       message = e.message;
@@ -178,7 +237,21 @@
       busy = false;
     }
   }
-  onMount(load);
+  onMount(() => {
+    load();
+    const guard = (e) => {
+      if (desired !== stored) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      window.removeEventListener("beforeunload", guard);
+      clearTimeout(timer);
+      if (ready && desired !== stored && !conflict) flush().catch(() => {});
+    };
+  });
   function valid(from, port, to) {
     const source = nodes.find((n) => n.id === from);
     if (
@@ -207,6 +280,21 @@
     if (to) edges = [...edges, edge(from, port, to)];
   }
   let palette = $state();
+  function freePosition(x, y) {
+    let overlap;
+    while (
+      (overlap = nodes.find(
+        (n) =>
+          x < n.position.x + (n.measured?.width || 282) + 32 &&
+          x + 314 > n.position.x &&
+          y < n.position.y + (n.measured?.height || 180) + 32 &&
+          y + 212 > n.position.y,
+      ))
+    ) {
+      y = overlap.position.y + (overlap.measured?.height || 180) + 32;
+    }
+    return { x, y };
+  }
   function add(kind, ref = choices[kind][0]) {
     if (palette) palette.open = false;
     const id = "n" + crypto.randomUUID().slice(0, 8);
@@ -240,12 +328,10 @@
           ...(agent && kind === "response" ? { inputs: { answer: "" } } : {}),
           ...(agent && kind === "condition" ? { inputs: { records: "" } } : {}),
         },
-        position: {
-          x: agent ? (parent?.position.x || 0) + 330 : 350 * (nodes.length % 4),
-          y: agent
-            ? (parent?.position.y || 0) + 250
-            : 280 * Math.floor(nodes.length / 4),
-        },
+        position: freePosition(
+          agent ? (parent?.position.x || 0) + 330 : 350 * (nodes.length % 4),
+          agent ? parent?.position.y || 0 : 280 * Math.floor(nodes.length / 4),
+        ),
       },
     ];
     if (
@@ -330,7 +416,7 @@
     changeKind = "";
     preview = null;
     verified = "";
-    message = "Тип изменён. Сохраните черновик после редактирования.";
+    message = "Тип изменён.";
   }
   function openNode(id) {
     selected = id;
@@ -377,6 +463,10 @@
     message = "";
     try {
       if (action === "publish") {
+        if (desired !== stored || saving) {
+          message = "Дождитесь сохранения и проверьте сценарий ещё раз.";
+          return;
+        }
         if (!preview || signature !== verified) return;
         const r = await request(url + "/publish", {
           draft_revision: draft,
@@ -390,21 +480,8 @@
       }
       const checked = signature;
       preview = null;
-      const r = await request(
-        url + "/draft",
-        { definition, layout },
-        {
-          method: "PUT",
-          headers: draft
-            ? { "If-Match": '"' + draft + '"' }
-            : { "If-None-Match": "*" },
-        },
-      );
-      draft = r.revision;
-      if (action === "save") {
-        message = "Черновик сохранён";
-        return;
-      }
+      desired = content;
+      await flush(true);
       const evaluated = await request(url + "/preview", {
         draft_revision: draft,
         snapshot_ref: sample,
@@ -495,7 +572,10 @@
 {#if ready}
   <div class="workflow-editor">
     <div class="workflow-toolbar">
-      <div class="flex flex-wrap items-center gap-2 text-[13px]">
+      <div
+        class="workflow-command-row flex min-w-0 w-full items-center gap-2 text-[13px]"
+      >
+        {@render workflowChoice()}
         <details
           bind:this={palette}
           ontoggle={() => {
@@ -507,7 +587,7 @@
             aria-label="Добавить узел"
             class={ui.btn + " list-none cursor-pointer"}
           >
-            <Plus /><span class="sm:hidden">Узел</span><span
+            <Plus /><span class="sr-only">Узел</span><span
               class="max-sm:hidden"
             >
               Добавить узел
@@ -538,14 +618,24 @@
         </details>
         <Button
           class={ui.btn}
+          aria-label="Проверить сценарий"
           aria-expanded={showActions}
           onclick={() => {
             showActions = !showActions;
             if (palette) palette.open = false;
           }}
         >
-          <CirclePlay />Проверить сценарий
+          <CirclePlay /><span class="max-sm:sr-only">Проверить сценарий</span>
         </Button>
+        {#if saveStatus}<small role="status" class="max-lg:sr-only text-mute">
+            {saveStatus}
+          </small>{/if}
+        {#if saveError && !conflict}<Button
+            class={ui.link}
+            onclick={() => flush().catch(() => {})}
+          >
+            Повторить сохранение
+          </Button>{/if}
       </div>
       {#if showActions}<section
           aria-label="Проверка сценария"
@@ -620,6 +710,7 @@
       </div>
 
       {#if inspector}<aside
+          data-node-id={selected}
           use:resetInspector={selected}
           class="workflow-inspector grid min-h-0 overflow-auto content-start gap-4 rounded-2xl border border-line bg-card p-4"
         >
@@ -705,6 +796,15 @@
                     Добавить ИИ-обработку результата
                   </Button>
                 {/if}
+                {#if agent && node.type === "read"}
+                  <ReadEditor
+                    data={node.data}
+                    {url}
+                    {samples}
+                    bind:sample
+                    bind:requestText={testText}
+                  />
+                {/if}
                 {#if ["warehouse_external", "warehouse_available"].includes(node.data.ref) && node.data.kind === "read"}
                   {@render warehouseSettings()}
                 {/if}
@@ -755,13 +855,6 @@
                         onclick={() => act("preview")}
                       >
                         Проверить промпт
-                      </Button>
-                      <Button
-                        class={ui.btn}
-                        disabled={busy || !!promptIssue(node.data)}
-                        onclick={() => act("save")}
-                      >
-                        Сохранить в черновик
                       </Button>
                     </div>
                     {#if preview && signature === verified}
@@ -844,32 +937,7 @@
                         )}</pre>
                     </details>{/if}
                 {/if}
-                {#each ports(node.data.kind) as port}
-                  <label class={ui.label}>
-                    Переход · {portLabel[port]}<select
-                      class={ui.input}
-                      value={edges.find(
-                        (e) => e.source === selected && e.sourceHandle === port,
-                      )?.target || ""}
-                      onchange={(e) =>
-                        connect(selected, port, e.currentTarget.value)}
-                    >
-                      <option value="">Выберите узел</option>
-                      {#each nodes.filter( (n) => valid(selected, port, n.id) ) as n}<option
-                          value={n.id}
-                        >
-                          {n.data.name || labels[n.data.ref]} · {n.id}
-                        </option>{/each}
-                    </select>
-                  </label>
-                {/each}
-                {#if node.data.kind !== "ai"}<Button
-                    class={ui.btn}
-                    disabled={busy}
-                    onclick={() => act("save")}
-                  >
-                    Сохранить черновик графа
-                  </Button>{/if}
+
                 {#if selected !== entry}<Button
                     class={ui.btn + " justify-self-start text-danger"}
                     onclick={remove}
@@ -879,13 +947,6 @@
               </div>
             {/key}
           {/if}
-          <label class={ui.label}>
-            Редактируемый узел<select class={ui.input} bind:value={selected}>
-              {#each nodes as n}<option value={n.id}>
-                  {n.data.name || labels[n.data.ref]} · {n.id}
-                </option>{/each}
-            </select>
-          </label>
         </aside>{/if}
     </div>
 

@@ -18,13 +18,8 @@
     bottom: Position.Bottom,
   };
   let info = $derived(nodeDetails(data));
-  const getLinks = getContext("workflow-links");
-  let links = $derived(getLinks(id));
-  let bindings = $derived(
-    Object.entries(data.inputs || {}).map(
-      ([key, path]) => key + " ← " + (path ? links.describe(path) : "не задан"),
-    ),
-  );
+  const isActive = getContext("workflow-active");
+  let bindings = $derived(Object.keys(data.inputs || {}));
   let input = $derived(
     bindings.length
       ? bindings.join("; ")
@@ -42,10 +37,14 @@
 <div
   class={[
     "relative w-[282px] rounded-lg border bg-card px-3 py-2 text-left text-xs text-ink",
-    selected || links.active ? "border-accent" : "border-line",
+    data.kind === "condition" &&
+      data.emit !== "bottom" &&
+      (data.emit === "left" ? "pl-8" : "pr-8"),
+    selected || isActive(id) ? "border-accent" : "border-line",
   ]}
 >
   {#if data.kind !== "start"}<Handle
+      class="workflow-port"
       type="target"
       position={positions[data.receive] || Position.Left}
     />{/if}
@@ -65,14 +64,8 @@
     </dd>
     {#if data.model}<dt class="text-mute">Модель</dt>
       <dd class="break-all font-mono">{data.model}</dd>{/if}
-    <dt class="text-mute">Далее</dt>
-    <dd>
-      {data.kind === "response"
-        ? "В диалог"
-        : links.outgoing.join("; ") || "Переход не задан"}
-    </dd>
-    {#if links.readers.length}<dt class="text-mute">Данные</dt>
-      <dd class="break-words">{links.readers.join("; ")}</dd>{/if}
+    {#if info.output}<dt class="text-mute">Выход</dt>
+      <dd class="font-mono">{info.output}</dd>{/if}
   </dl>
   {#if data.agent}
     {#if data.kind !== "response"}<Handle
@@ -92,12 +85,35 @@
   {/if}
   {#each ports(data.kind) as port, i}
     <Handle
+      class="workflow-port"
       type="source"
+      title={port === "next" ? "Соединить со следующим узлом" : portLabel[port]}
       id={port}
       position={positions[data.emit] || Position.Right}
       style={(data.emit === "bottom" ? "left:" : "top:") +
         (data.kind === "condition" ? (i ? 77 : 25) : 50) +
         "%"}
     />
+    {#if data.kind === "condition"}
+      <small
+        class="pointer-events-none absolute rounded bg-card px-0.5 text-[10px] text-mute"
+        style={data.emit === "bottom"
+          ? "bottom:3px;left:" + (i ? 77 : 25) + "%;transform:translateX(-50%)"
+          : (data.emit === "left" ? "left:4px;" : "right:4px;") +
+            "top:" +
+            (i ? 77 : 25) +
+            "%;transform:translateY(-50%)"}
+      >
+        {portLabel[port]}
+      </small>
+    {/if}
   {/each}
 </div>
+
+<style>
+  :global(.svelte-flow__handle.workflow-port) {
+    width: 10px;
+    height: 10px;
+    cursor: crosshair;
+  }
+</style>

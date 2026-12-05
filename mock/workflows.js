@@ -1,3 +1,5 @@
+import jmespath from "jmespath";
+import { readTemplates } from "../src/lib/read-templates.js";
 import {
   workflows,
   seedWorkflow,
@@ -8,9 +10,12 @@ import {
 
 export function library(store) {
   return (store.workflows ??= Object.fromEntries(
-    workflows.map(({ id }) => [
+    workflows.map(({ id, name }) => [
       id,
       {
+        name,
+        phrases: [],
+        metaRevision: 1,
         revision: 0,
         graph: null,
         published: seedWorkflow(id),
@@ -83,6 +88,13 @@ export function validateWorkflow(graph, models) {
       fail("Неизвестный тип узла");
     if (n.kind === "read" && !Object.hasOwn(dataSources, n.ref))
       fail("Выберите источник");
+    if (n.kind === "read" && n.query != null) {
+      try {
+        jmespath.compile(n.query);
+      } catch (error) {
+        fail("Проверьте выражение чтения узла " + n.id + ": " + error.message);
+      }
+    }
     if (n.kind === "condition" && (n.ref !== "has_cases" || !n.inputs?.records))
       fail("Неизвестное условие");
     if (n.kind === "ai" && (!models.includes(n.model) || !n.prompt?.trim()))
@@ -108,55 +120,64 @@ export function validateWorkflow(graph, models) {
   }
 }
 
+function sourceInput(ref, { text, orders, rows, partial, stockConnected }) {
+  switch (ref) {
+    case "request":
+      return { request: text };
+    case "orders_find_exceptions":
+      return { exceptions: rows };
+    case "totals":
+      return { orders, exceptions: rows };
+    case "refunds_get":
+      return {
+        orders: orders.filter((o) => rows.some((r) => r.order_ref === o.order)),
+      };
+    case "warehouse_external":
+      return {
+        orders: stockConnected && !partial ? orders : [],
+        available: !!stockConnected && !partial,
+      };
+    case "stock_get":
+      return {
+        orders: partial ? [] : orders,
+        partial: !!partial,
+        connected: !!stockConnected,
+      };
+    default:
+      return { orders };
+  }
+}
+export function evaluateRead(node, context) {
+  if (!Object.hasOwn(readTemplates, node.ref))
+    fail("Выберите источник чтения.");
+  const expression = node.query ?? readTemplates[node.ref];
+  if (
+    typeof expression !== "string" ||
+    !expression.trim() ||
+    expression.length > 8192
+  )
+    fail("Введите выражение JMESPath длиной до 8192 символов.");
+  const input = sourceInput(node.ref, context);
+  let output;
+  try {
+    output = jmespath.search(input, expression);
+  } catch (error) {
+    fail("Ошибка выражения JMESPath: " + error.message);
+  }
+  if (
+    node.ref === "request"
+      ? typeof output?.text !== "string"
+      : !output || typeof output.summary !== "string" || output.items == null
+  ) {
+    fail(
+      node.ref === "request"
+        ? "Чтение должно вернуть объект с текстовым полем text."
+        : "Чтение должно вернуть объект с полями items и summary (текст).",
+    );
+  }
+  return { input, output };
+}
 export function runWorkflow(graph, context) {
-  const { text, orders, rows, partial, stockConnected } = context;
-  const ids = (items) =>
-    items.map((o) => o.order_ref || o.order).join(", ") || "нет";
-  const summarize = (items, summary) => ({ items, summary });
-  const refundOrders = orders.filter(
-    (o) => o.expected === "REFUND" && rows.some((r) => r.order_ref === o.order),
-  );
-  const sources = {
-    request: { text },
-    orders_find_exceptions: summarize(rows, ids(rows)),
-    order_get: summarize(orders, ids(orders)),
-    payments_get: summarize(
-      orders.map((o) => ({
-        order: o.order,
-        status: o.payment || o.previous_payment || "неизвестно",
-      })),
-      "Платежи по заказам " + ids(orders),
-    ),
-    warehouse_external: summarize(
-      stockConnected && !partial
-        ? orders.map((o) => ({
-            order: o.order,
-            reservation: o.reservation || "неизвестно",
-          }))
-        : [],
-      stockConnected && !partial
-        ? "Внешний склад: " + ids(orders)
-        : "Внешний склад недоступен",
-    ),
-    stock_get: summarize(
-      partial
-        ? []
-        : orders.map((o) => ({
-            order: o.order,
-            reservation: o.reservation || "неизвестно",
-          })),
-      partial
-        ? "Склад недоступен"
-        : stockConnected
-          ? "Внешний склад подключён"
-          : "Тестовый склад",
-    ),
-    refunds_get: summarize(refundOrders, ids(refundOrders)),
-    totals: summarize(
-      { checked: orders.length, exceptions: rows.length },
-      "Проверено: " + orders.length + ", требуют внимания: " + rows.length,
-    ),
-  };
   const trace = [],
     outputs = new Map();
   let id = graph.entry;
@@ -172,10 +193,10 @@ export function runWorkflow(graph, context) {
       port = "next";
     switch (n.kind) {
       case "start":
-        output = { text };
+        output = { text: context.text };
         break;
       case "read":
-        output = sources[n.ref];
+        output = evaluateRead(n, context).output;
         break;
       case "ai": {
         const rendered = n.prompt.replace(/{{\s*(\w+)\s*}}/g, (_, key) =>
@@ -239,12 +260,62 @@ export function modelIds(store) {
     ]),
   ];
 }
+export function matchPhrase(store, text) {
+  const query = text.trim().toLocaleLowerCase("ru");
+  const candidates = Object.entries(library(store)).flatMap(([id, record]) =>
+    (record.published?.phrases || [])
+      .filter((word) => query.includes(word))
+      .map((word) => ({ id, length: word.length })),
+  );
+  return candidates.sort(
+    (a, b) => b.length - a.length || a.id.localeCompare(b.id),
+  )[0]?.id;
+}
+export function blankWorkflow() {
+  return {
+    revision: 1,
+    layout: [
+      { node_id: "start", x: 0, y: 0 },
+      { node_id: "analysis", x: 265, y: 0 },
+      { node_id: "reply", x: 530, y: 0 },
+    ],
+    definition: {
+      version: 2,
+      entry: "start",
+      nodes: [
+        { id: "start", kind: "start", ref: "start" },
+        {
+          id: "analysis",
+          kind: "ai",
+          ref: "generate",
+          name: "Обработать запрос",
+          model: "demo-text",
+          prompt: "{{message}}",
+          inputs: { message: "start.text" },
+        },
+        {
+          id: "reply",
+          kind: "response",
+          ref: "workflow_reply",
+          inputs: { answer: "analysis.text" },
+        },
+      ],
+      edges: [
+        { from: "start", port: "next", to: "analysis" },
+        { from: "analysis", port: "next", to: "reply" },
+      ],
+    },
+  };
+}
 export function routeRun(store, context) {
-  const id = selectWorkflow(context.text),
+  const id = matchPhrase(store, context.text) || selectWorkflow(context.text),
     flow = library(store)[id].published;
   return {
     id,
-    name: workflows.find((w) => w.id === id).name,
+    name:
+      flow.name ||
+      workflows.find((w) => w.id === id)?.name ||
+      library(store)[id].name,
     revision: flow.revision,
     ...runWorkflow(flow.definition, context),
   };

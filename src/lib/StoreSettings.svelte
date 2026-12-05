@@ -9,7 +9,6 @@
     CircleAlert,
     Cpu,
     Package,
-    History,
     ChevronRight,
     SlidersHorizontal,
     Plug,
@@ -21,7 +20,8 @@
   import { request, demo } from "./api";
   import { roles, dateTime } from "./labels";
   import { ms } from "./motion.svelte.js";
-  import { workflows } from "./agent-workflows";
+  import WorkflowPicker from "./WorkflowPicker.svelte";
+  let metaKey = $state(0);
   let workflow = $state(demo ? "operations" : "order_triage");
   import Graph from "./Graph.svelte";
   import { onMount } from "svelte";
@@ -289,22 +289,32 @@
     }
   }
 
-  async function saveDepth() {
-    msg = {};
+  let savingDepth = $state(false);
+  async function saveDepth(input) {
+    const next = input.valueAsNumber;
+    if (!Number.isInteger(next) || next < 1 || next > 50) {
+      msg = { depth: "Введите целое число от 1 до 50." };
+      input.value = String(depth);
+      return;
+    }
+    if (next === depth) return;
+    savingDepth = true;
     try {
-      policy = (
-        await request(
-          "/v1/evidence/policy",
-          { depth },
-          { method: "PUT", headers: ver(policy) },
-        )
-      ).version;
-      msg = { depth: "Глубина истории сохранена" };
+      const saved = await request(
+        "/v1/evidence/policy",
+        { depth: next },
+        { method: "PUT", headers: ver(policy) },
+      );
+      policy = saved.version;
+      depth = next;
+      msg = { ...msg, depth: "" };
     } catch (e) {
+      input.value = String(depth);
       fail("depth", e);
+    } finally {
+      savingDepth = false;
     }
   }
-
   const eventNames = {
     SUCCEEDED: "Операция выполнена",
     APPROVED: "Операция подтверждена",
@@ -502,35 +512,27 @@
             Сохранить правила магазина
           </Button>
         </div>
-        {@render feedback("rules")}
-      </article>
-      <article class={ui.card}>
-        {@render cardHead(
-          History,
-          "История заказа для агента",
-          "Сколько последних событий агент учитывает при разборе",
-          "",
-          "",
-        )}
-        <div class="flex flex-wrap items-end gap-3">
-          <label class={ui.label + " w-40"}>
-            Событий, 1–50<input
-              class={ui.input}
+        <details class="border-t border-line pt-3">
+          <summary class="cursor-pointer text-[13px] text-mute">
+            Дополнительно
+          </summary>
+          <label
+            class="mt-2 flex items-center justify-between gap-3 text-[13px]"
+          >
+            Событий истории в разборе<input
+              class={ui.input + " max-w-20"}
               type="number"
               min="1"
               max="50"
-              bind:value={depth}
+              step="1"
+              disabled={!loaded || savingDepth}
+              value={depth}
+              onchange={(e) => saveDepth(e.currentTarget)}
             />
           </label>
-          <Button
-            class={ui.btn}
-            disabled={!(Number.isInteger(depth) && depth >= 1 && depth <= 50)}
-            onclick={saveDepth}
-          >
-            Сохранить глубину истории
-          </Button>
-        </div>
-        {@render feedback("depth")}
+          {@render feedback("depth")}
+        </details>
+        {@render feedback("rules")}
       </article>
     </TabsPanel>
 
@@ -579,16 +581,17 @@
     </TabsPanel>
 
     <TabsPanel value="scenario" class="scenario-panel grid min-w-0 gap-2">
-      {#if demo}
-        <label class="flex flex-wrap items-center gap-3 text-sm font-medium">
-          Рабочий процесс
-          <select class={ui.input + " max-w-xs"} bind:value={workflow}>
-            {#each workflows as w}<option value={w.id}>{w.name}</option>{/each}
-            <option value="order_triage">Правила ответа по заказу</option>
-          </select>
-        </label>
-      {/if}
-      {#key workflow}<Graph {workflow} {warehouseSettings} />{/key}
+      {#snippet workflowChoice()}
+        {#if demo}<WorkflowPicker
+            bind:value={workflow}
+            onmetadata={() => metaKey++}
+          />{/if}
+      {/snippet}
+      {#key workflow + ":" + metaKey}<Graph
+          {workflow}
+          {warehouseSettings}
+          {workflowChoice}
+        />{/key}
     </TabsPanel>
 
     <TabsPanel value="audit" class="grid max-w-2xl content-start gap-6">

@@ -1,5 +1,6 @@
 let session,
   generation = 0;
+export const contextVersion = () => generation;
 export function invalidate() {
   generation++;
 }

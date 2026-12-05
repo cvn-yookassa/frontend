@@ -1,8 +1,11 @@
 import {
   library,
+  matchPhrase,
+  blankWorkflow,
   modelIds,
   validateWorkflow,
   runWorkflow,
+  evaluateRead,
   routeRun,
 } from "./workflows.js";
 import { validate, evaluate } from "./flow.js";
@@ -836,6 +839,63 @@ function dispatch(s, path, method, b, h, q) {
     d.skill.capability_version++;
     return d.skill;
   }
+  if (path === "/v1/mock/workflow-match")
+    return { matched: !!matchPhrase(d, q.get("q") || "") };
+  if (path === "/v1/response-flows") {
+    const catalog = library(d);
+    const list = () =>
+      Object.entries(catalog).map(([id, r]) => ({
+        id,
+        name: r.name,
+        phrases: r.phrases,
+        metaRevision: r.metaRevision,
+      }));
+    if (method === "GET") return list();
+    if (!["POST", "PATCH"].includes(method)) fault(405, "METHOD_NOT_ALLOWED");
+    const name = typeof b.name === "string" ? b.name.trim() : "";
+    if (
+      !name ||
+      name.length > 80 ||
+      !Array.isArray(b.phrases) ||
+      b.phrases.length > 12 ||
+      b.phrases.some(
+        (p) => typeof p !== "string" || !p.trim() || p.length > 120,
+      )
+    )
+      fault(422, "Проверьте название и фразы запуска.");
+    const phrases = [
+      ...new Set(b.phrases.map((p) => p.trim().toLocaleLowerCase("ru"))),
+    ];
+    const key = method === "POST" ? "custom-" + id() : b.id;
+    if (String(key).startsWith("custom-") && !phrases.length)
+      fault(422, "Введите фразу запуска.");
+    if (method === "PATCH" && !Object.hasOwn(catalog, key))
+      fault(404, "OBJECT_NOT_FOUND");
+    if (
+      list().some(
+        (r) =>
+          r.id !== key &&
+          (r.name.toLocaleLowerCase("ru") === name.toLocaleLowerCase("ru") ||
+            r.phrases.some((p) => phrases.includes(p))),
+      )
+    )
+      fault(409, "Название или фраза уже используется другой воронкой.");
+    if (method === "POST")
+      catalog[key] = {
+        revision: 1,
+        graph: blankWorkflow(),
+        published: null,
+        metaRevision: 0,
+      };
+    else matchVersion(catalog[key].metaRevision);
+    Object.assign(catalog[key], {
+      name,
+      phrases,
+      preview: null,
+      metaRevision: catalog[key].metaRevision + 1,
+    });
+    return { id: key, choices: list() };
+  }
   if (path.startsWith("/v1/response-flows/agent-")) {
     const [, , , key, action] = path.split("/");
     const catalog = library(d);
@@ -853,6 +913,22 @@ function dispatch(s, path, method, b, h, q) {
         test_snapshots: samples,
         models: modelIds(d),
       };
+    if (action === "read-preview" && method === "POST") {
+      const order = samples.find(
+        (o) => o.snapshot_ref === b.snapshot_ref,
+      )?.order_ref;
+      if (!order) fault(422, "INVALID_FIELD");
+      return evaluateRead(
+        { ref: b.ref, query: b.query },
+        {
+          text: b.request_text || "Проверить заказ " + order,
+          orders: orders.filter((o) => o.order === order),
+          rows: rows.filter((o) => o.order_ref === order),
+          partial: s.partial,
+          stockConnected: !!d.skill.active_revision,
+        },
+      );
+    }
     if (action === "draft" && method === "PUT") {
       matchVersion(record.revision, true);
       record.preview = null;
@@ -891,13 +967,15 @@ function dispatch(s, path, method, b, h, q) {
       if (
         !record.preview ||
         b.preview_id !== record.preview ||
-        b.expected_published_revision !== record.published.revision
+        b.expected_published_revision !== (record.published?.revision || 0)
       )
         fault(409, "CHECK_REQUIRED");
       record.preview = null;
       return (record.published = {
         ...structuredClone(record.graph),
-        revision: record.published.revision + 1,
+        name: record.name,
+        phrases: [...record.phrases],
+        revision: (record.published?.revision || 0) + 1,
       });
     }
     fault(404, "OBJECT_NOT_FOUND");

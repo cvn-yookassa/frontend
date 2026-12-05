@@ -239,6 +239,25 @@
   });
   let channel;
   onMount(() => {
+    const shortcut = async (e) => {
+      if (
+        !workspaceSearch ||
+        !(e.ctrlKey || e.metaKey) ||
+        e.altKey ||
+        e.shiftKey ||
+        !(e.code === "KeyK" || e.key.toLowerCase() === "k")
+      )
+        return;
+      if (document.querySelector("dialog[open]") && !panel) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (panel) await closePanel();
+      workspaceSearch?.focus();
+    };
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  });
+  onMount(() => {
     theme = localStorage.getItem("or-theme") || "system";
     applyTheme();
     channel = new BroadcastChannel("orderrescue-context");
@@ -318,10 +337,23 @@
       !dash &&
       !command &&
       !/разб|заказ|проблем|плат[её]ж|возврат|проверь/i.test(text)
-    )
-      return say("Уточните, что сделать. Я умею так:", {
-        chips: quick.map((q) => q.text),
-      });
+    ) {
+      const current = epoch;
+      busy = true;
+      try {
+        const matched =
+          demo &&
+          (await api("/v1/mock/workflow-match?q=" + encodeURIComponent(text)))
+            .matched;
+        if (current !== epoch) return;
+        if (!matched)
+          return say("Уточните, что сделать. Я умею так:", {
+            chips: quick.map((q) => q.text),
+          });
+      } finally {
+        if (current === epoch) busy = false;
+      }
+    }
     const period = command
       ? commands.find((c) => c.command_id === command)?.period_rule || "today"
       : /вчера/i.test(text)
@@ -563,10 +595,6 @@
     if (e.key === "Escape" && panel) {
       e.preventDefault();
       closePanel();
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === "k") {
-      e.preventDefault();
-      workspaceSearch?.focus();
     }
   }}
 />

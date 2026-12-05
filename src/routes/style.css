@@ -272,6 +272,11 @@
   box-shadow: 0 4px 16px #0001;
 }
 
+@layer base {
+  .thread > .entry > * {
+    background-color: var(--paper);
+  }
+}
 .workspace-grid {
   background-image: radial-gradient(
     circle,
@@ -280,4 +285,26 @@
   );
   background-size: 20px 20px;
   background-position: 10px 10px;
+}
+
+.workflow-choice {
+  flex: 0 1 auto;
+}
+.workflow-choice > span {
+  white-space: nowrap;
+}
+.workflow-choice select {
+  width: clamp(10rem, 20vw, 18rem);
+}
+@media (max-width: 639px) {
+  .workflow-choice {
+    flex: 1;
+  }
+  .workflow-choice select {
+    width: 100%;
+  }
+  .workflow-command-row > details,
+  .workflow-command-row > button {
+    flex: none;
+  }
 }
