@@ -59,6 +59,7 @@
     theme = $state("system"),
     partial = $state(false),
     unknown = $state(false),
+    ambiguous = $state(false),
     commands = $state([]),
     summary = $state(null);
   let full = $state(false),
@@ -851,6 +852,23 @@
               <h3>
                 {stateLabels[intent.intent_state] || "Состояние операции"}
               </h3>
+              {#if intent.intent_state === "UNKNOWN" && intent.next_action === "manual_review"}<p
+                  role="status"
+                >
+                  Несколько совпадений. Нужна проверка владельцем по журналу
+                  операций.
+                </p>
+                <Button
+                  onclick={() =>
+                    guard(async () => {
+                      await navigator.clipboard.writeText(
+                        location.origin + "/?intent=" + intent.intent_id,
+                      );
+                      extra = "Ссылка скопирована";
+                    })}
+                >
+                  Скопировать ссылку на проверку
+                </Button>{/if}
               {#if intent.intent_state === "UNKNOWN"}<p>
                   Исполнение не подтверждено.{intent.observed_at
                     ? " Последняя проверка · " +
@@ -1198,6 +1216,19 @@
                       api("/v1/mock/conditions", { partial, unknown }),
                     )}
                 />Потерян ответ исполнителя
+              </label><label>
+                <input
+                  type="checkbox"
+                  bind:checked={ambiguous}
+                  onchange={() =>
+                    guard(() =>
+                      api("/v1/mock/conditions", {
+                        partial,
+                        unknown,
+                        ambiguous,
+                      }),
+                    )}
+                />Несколько совпадений при сверке
               </label><label>
                 Состояние чека<select
                   bind:value={receiptState}

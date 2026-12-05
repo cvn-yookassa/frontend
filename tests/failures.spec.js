@@ -51,6 +51,25 @@ test("потеря ответа, сверка, отдельное согласи
   await expect(
     page.getByRole("heading", { name: "Исход уточняется" }),
   ).toBeVisible();
+  const reference = page.url();
+  async function ambiguous(enabled) {
+    await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
+    await page.getByText("Условия демо").click();
+    await page
+      .getByLabel("Несколько совпадений при сверке")
+      .setChecked(enabled);
+    await page.getByRole("button", { name: "Закрыть" }).click();
+  }
+  await ambiguous(true);
+  await page.getByRole("button", { name: "Сверить исход" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Несколько совпадений" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Подтвердить / })).toHaveCount(
+    0,
+  );
+  expect(page.url()).toBe(reference);
+  await ambiguous(false);
   await page.getByRole("button", { name: "Сверить исход" }).click();
   await expect(
     page.getByText("Ссылка готова. Оплата ожидается."),

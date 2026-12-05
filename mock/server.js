@@ -603,8 +603,12 @@ function dispatch(s, path, method, b, h, q) {
           i.at = Date.now();
         }
       } else if (path.endsWith("/reconcile") && i.intent_state === "UNKNOWN") {
-        i.intent_state = "SUBMITTED";
-        i.at = Date.now() - 700;
+        if (s.ambiguous) i.next_action = "manual_review";
+        else {
+          i.next_action = null;
+          i.intent_state = "SUBMITTED";
+          i.at = Date.now() - 700;
+        }
       }
       i.version++;
       i.observed_at = now;
@@ -854,6 +858,7 @@ function dispatch(s, path, method, b, h, q) {
   if (path === "/v1/mock/conditions") {
     s.partial = !!b.partial;
     s.unknown = !!b.unknown;
+    s.ambiguous = b.ambiguous ?? s.ambiguous;
     s.receiptState = b.receiptState ?? s.receiptState;
     return {};
   }
