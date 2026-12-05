@@ -112,7 +112,7 @@
   }}
 >
   <label
-    class="flex h-10 cursor-text items-center gap-2.5 rounded-lg border border-mute/50 bg-card px-3 text-ink shadow-sm transition-colors hover:border-mute focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
+    class="flex h-10 cursor-text items-center gap-2.5 rounded-lg border border-mute/50 bg-card px-3 text-ink transition-colors hover:border-mute focus-within:border-accent focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent"
   >
     <Search class="size-[18px] shrink-0" /><span
       class="hidden text-sm font-semibold md:inline"
@@ -145,7 +145,7 @@
   </label>
   {#if opened}<section
       aria-label="Результаты поиска"
-      class="absolute inset-x-0 top-full mt-1 max-h-[55dvh] overflow-y-auto rounded-xl border border-line bg-card p-1 shadow-lg"
+      class="absolute inset-x-0 top-full mt-1 max-h-[55dvh] overflow-y-auto rounded-xl border border-line bg-card p-1"
     >
       {#each results as r, i}<button
           data-result

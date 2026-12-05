@@ -272,7 +272,7 @@
   box-shadow: 0 4px 16px #0001;
 }
 
-.home-grid {
+.workspace-grid {
   background-image: radial-gradient(
     circle,
     color-mix(in srgb, var(--ink) 12%, transparent) 0.7px,

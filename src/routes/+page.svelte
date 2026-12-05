@@ -721,7 +721,7 @@
   </nav>
 
   <div
-    class:home-grid={screen === "home"}
+    class:workspace-grid={screen === "home" || screen === "chat"}
     class="desk flex min-w-0 flex-1 flex-col"
   >
     {#if screen !== "login" && screen !== "loading" && sess}
