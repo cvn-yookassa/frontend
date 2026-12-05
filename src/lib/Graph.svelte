@@ -2,7 +2,11 @@
   import { Button } from "@ui-sdk/svelte/button";
   import { SvelteFlow, Background, Controls } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { fly } from "svelte/transition";
+  import { CirclePlay, Plus, Trash2, Upload, Save } from "lucide-svelte";
+  import { ms } from "./motion.svelte.js";
+  import { ui, cx } from "./ui.js";
   import { request } from "./api";
   import { defaultTriage } from "./default-triage.js";
   import FitGraph from "./FitGraph.svelte";
@@ -190,137 +194,150 @@
       busy = false;
     }
   }
+  // The tested path lights up on the canvas, node by node.
+  let path = $derived(preview && verified === signature ? preview.path : []);
+  $effect(() => {
+    const p = path;
+    untrack(() => {
+      nodes = nodes.map((n) => ({ ...n, class: p.includes(n.id) ? "in-path" : "" }));
+      edges = edges.map((e) => {
+        const at = p.indexOf(e.source);
+        const on = at >= 0 && p[at + 1] === e.target;
+        return {
+          ...e,
+          animated: on,
+          style: on ? "stroke: var(--accent); stroke-width: 2px" : undefined,
+        };
+      });
+    });
+  });
 </script>
 
-<h3>Сценарий ответа</h3>
 {#if ready}
-  <p>
-    Черновик {draft} · {published
-      ? "Опубликована версия " + published
-      : "Публикаций пока нет"}
-  </p>
-  <div class="canvas" bind:this={canvas}>
-    <SvelteFlow
-      bind:nodes
-      bind:edges
-      {nodeTypes}
-      fitView
-      minZoom={0.2}
-      onnodeclick={({ node }) => (selected = node.id)}
-      isValidConnection={(c) =>
-        valid(c.source, c.sourceHandle || "next", c.target)}
-      onbeforeconnect={(c) => {
-        if (c.source !== c.target && c.target !== entry)
-          connect(c.source, c.sourceHandle || "next", c.target);
-        return false;
-      }}
-    >
-      <Background /><Controls />{#if canvas}<FitGraph container={canvas} />{/if}
-    </SvelteFlow>
-  </div>
-  <label>
-    Редактируемый узел<select bind:value={selected}>
-      {#each nodes as n}<option value={n.id}>
-          {labels[n.data.ref]} · {n.id}
-        </option>{/each}
-    </select>
-  </label>
-  {#if node}<div class="properties ui-stack">
-      <label>
-        {kinds[node.data.kind]}<select
-          bind:value={node.data.ref}
-          disabled={node.data.kind === "start"}
+  <div class="grid gap-4">
+    <div class="flex flex-wrap items-center gap-2 text-[13px]">
+      <span class="rounded-full bg-soft px-2.5 py-0.5">Черновик {draft}</span>
+      <span class={cx("rounded-full px-2.5 py-0.5", published ? "bg-ok-soft text-ok" : "bg-soft text-mute")}>
+        {published ? "Опубликована версия " + published : "Публикаций пока нет"}
+      </span>
+    </div>
+    <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div class="canvas h-[420px] min-w-0 overflow-hidden rounded-2xl border border-line bg-paper max-sm:h-[300px]" bind:this={canvas}>
+        <SvelteFlow
+          bind:nodes
+          bind:edges
+          {nodeTypes}
+          fitView
+          minZoom={0.2}
+          onnodeclick={({ node }) => (selected = node.id)}
+          isValidConnection={(c) => valid(c.source, c.sourceHandle || "next", c.target)}
+          onbeforeconnect={(c) => {
+            if (c.source !== c.target && c.target !== entry)
+              connect(c.source, c.sourceHandle || "next", c.target);
+            return false;
+          }}
         >
-          {#each refs[node.data.kind] as ref}<option value={ref}>
-              {labels[ref]}
-            </option>{/each}
+          <Background /><Controls />{#if canvas}<FitGraph container={canvas} />{/if}
+        </SvelteFlow>
+      </div>
+
+      <aside class="grid content-start gap-4 rounded-2xl border border-line bg-card p-4">
+        <label class={ui.label}>
+          Редактируемый узел<select class={ui.input} bind:value={selected}>
+            {#each nodes as n}<option value={n.id}>{labels[n.data.ref]} · {n.id}</option>{/each}
+          </select>
+        </label>
+        {#if node}
+          {#key node.id}
+            <div class="grid gap-4" in:fly={{ y: 4, duration: ms(140) }}>
+              <label class={ui.label}>
+                {kinds[node.data.kind]}<select
+                  class={ui.input}
+                  bind:value={node.data.ref}
+                  disabled={node.data.kind === "start"}
+                >
+                  {#each refs[node.data.kind] as ref}<option value={ref}>{labels[ref]}</option>{/each}
+                </select>
+              </label>
+              {#each ports(node.data.kind) as port}
+                <label class={ui.label}>
+                  Переход · {portLabel[port]}<select
+                    class={ui.input}
+                    value={edges.find((e) => e.source === selected && e.sourceHandle === port)?.target || ""}
+                    onchange={(e) => connect(selected, port, e.currentTarget.value)}
+                  >
+                    <option value="">Выберите узел</option>
+                    {#each nodes.filter((n) => valid(selected, port, n.id)) as n}<option value={n.id}>
+                        {labels[n.data.ref]} · {n.id}
+                      </option>{/each}
+                  </select>
+                </label>
+              {/each}
+              {#if selected !== entry}<Button class={ui.btn + " justify-self-start text-danger"} onclick={remove}>
+                  <Trash2 />Удалить узел
+                </Button>{/if}
+            </div>
+          {/key}
+        {/if}
+        <details class="group border-t border-line pt-3">
+          <summary class="flex cursor-pointer list-none items-center gap-2 text-sm font-medium hover:text-accent [&_svg]:size-4">
+            <Plus />Добавить узел
+          </summary>
+          <div class="mt-3 grid gap-2">
+            {#each ["read", "condition", "response"] as kind}<Button class={ui.btn + " justify-start"} onclick={() => add(kind)}>
+                Добавить · {kinds[kind]}
+              </Button>{/each}
+          </div>
+        </details>
+      </aside>
+    </div>
+
+    <div class="grid gap-4 rounded-2xl border border-line bg-card p-4 sm:grid-cols-[200px_minmax(0,1fr)] sm:items-end">
+      <label class={ui.label}>
+        Тестовый заказ<select class={ui.input} bind:value={sample}>
+          {#each samples as s}<option value={s.snapshot_ref}>{s.order_ref}</option>{/each}
         </select>
       </label>
-      {#each ports(node.data.kind) as port}<label>
-          Переход · {portLabel[port]}<select
-            value={edges.find(
-              (e) => e.source === selected && e.sourceHandle === port,
-            )?.target || ""}
-            onchange={(e) => connect(selected, port, e.currentTarget.value)}
-          >
-            <option value="">
-              Выберите узел
-            </option>{#each nodes.filter( (n) => valid(selected, port, n.id) ) as n}<option
-                value={n.id}
-              >
-                {labels[n.data.ref]} · {n.id}
-              </option>{/each}
-          </select>
-        </label>{/each}
-      {#if selected !== entry}<Button onclick={remove}>
-          Удалить узел
-        </Button>{/if}
-    </div>{/if}
-  <details>
-    <summary>Добавить узел</summary>
-    <div class="action-group">
-      {#each ["read", "condition", "response"] as kind}<Button
-          onclick={() => add(kind)}
+      <div class={ui.actions}>
+        <Button class={ui.btn} disabled={busy} onclick={() => act("save")}>
+          <Save />Сохранить черновик графа
+        </Button>
+        <Button class={ui.btn} disabled={busy || !sample} onclick={() => act("preview")}>
+          <CirclePlay />Проверить черновик
+        </Button>
+        <Button
+          class={ui.primary}
+          disabled={busy || !preview || verified !== signature}
+          onclick={() => act("publish")}
         >
-          Добавить · {kinds[kind]}
-        </Button>{/each}
+          <Upload />Опубликовать
+        </Button>
+      </div>
     </div>
-  </details>
-  <label>
-    Тестовый заказ<select bind:value={sample}>
-      {#each samples as s}<option value={s.snapshot_ref}>
-          {s.order_ref}
-        </option>{/each}
-    </select>
-  </label>
-  <div class="action-group">
-    <Button disabled={busy} onclick={() => act("save")}>
-      Сохранить черновик графа
-    </Button><Button disabled={busy || !sample} onclick={() => act("preview")}>
-      Проверить черновик
-    </Button><Button
-      disabled={busy || !preview || verified !== signature}
-      onclick={() => act("publish")}
-    >
-      Опубликовать
-    </Button>
-  </div>
-  {#if preview && verified === signature}<section class="preview">
-      <strong>{labels[preview.outcome_code] || preview.outcome_code}</strong>
-      <ol>
-        {#each preview.path as id}<li>
-            {labels[nodes.find((n) => n.id === id)?.data.ref] || id}
-          </li>{/each}
-      </ol>
-    </section>{/if}
-{/if}
-{#if message}<p role="status">{message}</p>{/if}{#if conflict}<Button
-    onclick={load}
-  >
-    Загрузить сохранённую версию
-  </Button>{/if}
 
-<style>
-  .canvas {
-    width: 100%;
-    min-width: 0;
-    height: 260px;
-    background: var(--paper);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  .properties,
-  .preview {
-    padding: 16px;
-    background: var(--soft);
-    border-radius: 8px;
-  }
-  .preview ol {
-    margin: 8px 0 0;
-    padding-left: 20px;
-  }
-  details .action-group {
-    margin-top: 12px;
-  }
-</style>
+    {#if preview && verified === signature}
+      <section class="preview grid gap-3 rounded-2xl border border-accent bg-accent-soft p-4" in:fly={{ y: 6, duration: ms(180) }}>
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <span class="text-[13px] text-mute">Результат проверки</span>
+          <strong class="text-base">{labels[preview.outcome_code] || preview.outcome_code}</strong>
+        </div>
+        <ol class="flex flex-wrap items-center gap-2 text-[13px]">
+          {#each preview.path as id, i}
+            <li class="flex items-center gap-2" in:fly={{ x: -6, duration: ms(160), delay: ms(i * 90) }}>
+              {#if i}<span class="text-mute">→</span>{/if}
+              <span class="rounded-full bg-card px-2.5 py-0.5">
+                {labels[nodes.find((n) => n.id === id)?.data.ref] || id}
+              </span>
+            </li>
+          {/each}
+        </ol>
+      </section>
+    {/if}
+    {#if message}<p class={ui.feedback} role="status" in:fly={{ y: 4, duration: ms(150) }}>{message}</p>{/if}
+    {#if conflict}<Button class={ui.btn + " justify-self-start"} onclick={load}>
+        Загрузить сохранённую версию
+      </Button>{/if}
+  </div>
+{:else if message}
+  <p class={ui.feedback} role="status">{message}</p>
+{/if}

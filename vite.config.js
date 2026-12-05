@@ -1,5 +1,6 @@
 import kitConfig from "./kit.config.js";
 import { sveltekit } from "@sveltejs/kit/vite";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, loadEnv } from "vite";
 import { mockPlugin } from "./mock/server.js";
 export default defineConfig(({ mode, command, isPreview }) => {
@@ -11,6 +12,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const outDir = acceptance ? ".svelte-kit-test" : development ? ".svelte-kit-dev" : ".svelte-kit";
   return {
     plugins: [
+      tailwindcss(),
       sveltekit({ ...kitConfig(mode), outDir }),
       ...(demo ? [mockPlugin()] : []),
     ],

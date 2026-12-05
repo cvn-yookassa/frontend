@@ -4,8 +4,7 @@ test("неполный источник, смена контекста и поз
   context,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
-  await page.getByText("Условия демо").click();
+  await page.getByRole("button", { name: "Условия демо" }).click();
   await page.getByLabel("Склад недоступен").check();
   await page.getByRole("button", { name: "Закрыть", exact: true }).click();
   await page
@@ -36,8 +35,7 @@ test("потеря ответа, сверка, отдельное согласи
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
-  await page.getByText("Условия демо").click();
+  await page.getByRole("button", { name: "Условия демо" }).click();
   await page.getByLabel("Потерян ответ исполнителя").check();
   await page.getByRole("button", { name: "Закрыть", exact: true }).click();
   await page
@@ -45,23 +43,22 @@ test("потеря ответа, сверка, отдельное согласи
     .click();
   await page.getByRole("button", { name: /A17/ }).click();
   await page
-    .getByRole("button", { name: "Создать ссылку", exact: true })
+    .getByRole("button", { name: "Создать платёжную ссылку", exact: true })
     .click();
   await page.getByRole("button", { name: /^Подтвердить / }).click();
   await expect(
-    page.getByRole("heading", { name: "Исход уточняется" }),
+    page.locator(".op-state").last().filter({ hasText: "Исход уточняется" }),
   ).toBeVisible();
   const reference = page.url();
   async function ambiguous(enabled) {
-    await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
-    await page.getByText("Условия демо").click();
+    await page.getByRole("button", { name: "Условия демо" }).click();
     await page
       .getByLabel("Несколько совпадений при сверке")
       .setChecked(enabled);
     await page.getByRole("button", { name: "Закрыть" }).click();
   }
   await ambiguous(true);
-  await page.getByRole("button", { name: "Сверить исход" }).click();
+  await page.getByRole("button", { name: "Проверить исход" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Несколько совпадений" }),
   ).toBeVisible();
@@ -70,23 +67,22 @@ test("потеря ответа, сверка, отдельное согласи
   );
   expect(page.url()).toBe(reference);
   await ambiguous(false);
-  await page.getByRole("button", { name: "Сверить исход" }).click();
+  await page.getByRole("button", { name: "Проверить исход" }).click();
   await expect(
     page.getByText("Ссылка готова. Оплата ожидается."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Проверить чек" }).click();
   await expect(page.getByText(/Чек · пока отсутствует/)).toBeVisible();
   await page
-    .getByRole("button", { name: "Подготовить отправку ссылки" })
+    .getByRole("button", { name: "Подготовить письмо со ссылкой" })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Предпросмотр" }),
+    page.locator(".op-state").last().filter({ hasText: "Ждёт подтверждения" }),
   ).toBeVisible();
   await expect(page.getByText("Электронная почта")).toBeVisible();
   await page
     .getByRole("button", { name: "Подтвердить отправку сообщения" })
     .click();
-  await page.getByRole("button", { name: "Сверить исход" }).click();
+  await page.getByRole("button", { name: "Проверить исход" }).click();
   await expect(page.getByText(/Доставка · доставлено/)).toBeVisible();
 });
 test("сводка, измерение, сохранённая команда и история", async ({ page }) => {
@@ -99,13 +95,14 @@ test("сводка, измерение, сохранённая команда и
     page.getByRole("heading", { name: "Сводка магазина", exact: true }).last(),
   ).toBeVisible();
   await page.getByText("Добавить замер").click();
-  await page.getByRole("button", { name: "Сохранить пару" }).click();
+  await page.getByRole("button", { name: "Сохранить замер" }).click();
   await expect(page.getByText(/Замер · 400/)).toBeVisible();
   await page
-    .getByRole("button", { name: "Сохранить команду", exact: true })
+    .getByRole("article", { name: "Сводка магазина" })
+    .getByRole("button", { name: "Сохранить как быстрый запрос", exact: true })
     .click();
-  await expect(page.getByText("Команда сохранена")).toBeVisible();
-  await page.getByRole("button", { name: "OrderRescue", exact: true }).click();
+  await expect(page.getByText("Быстрый запрос сохранён")).toBeVisible();
+  await page.getByRole("button", { name: "Новый диалог", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Ежедневный разбор" }).first(),
   ).toBeVisible();

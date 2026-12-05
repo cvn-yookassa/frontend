@@ -22,7 +22,7 @@ test("Ответ приходит частями, отменённый разб�
   );
   await page.getByRole("button", { name: "Новый диалог" }).click();
   await expect(
-    page.getByRole("heading", { name: "Что проверим сегодня?" }),
+    page.getByRole("heading", { name: "Диалоги" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Разбор завершён" }),

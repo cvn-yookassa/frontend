@@ -4,12 +4,18 @@
   let { data, selected } = $props();
 </script>
 
-<div class="node-face" class:selected class:branch={data.kind === "condition"}>
+<div
+  class={[
+    "relative w-[138px] rounded-lg border bg-card px-3 py-2 text-left text-xs text-ink in-[.in-path]:border-accent in-[.in-path]:bg-accent-soft",
+    selected ? "border-accent" : "border-line",
+    data.kind === "condition" && "pr-8",
+  ]}
+>
   {#if data.kind !== "start"}<Handle
       type="target"
       position={Position.Left}
     />{/if}
-  <small>{kinds[data.kind]}</small><strong>
+  <small class="block text-[10px] text-mute">{kinds[data.kind]}</small><strong>
     {labels[data.ref] || data.ref}
   </strong>
   {#each ports(data.kind) as port, i}
@@ -20,50 +26,13 @@
       style={"top:" + (data.kind === "condition" ? (i ? 77 : 25) : 50) + "%"}
     />
   {/each}
-  {#if data.kind === "condition"}<span class="port-name yes">
+  {#if data.kind === "condition"}<span
+      class="absolute right-1.5 top-1/4 -translate-y-1/2 font-mono text-[10px] text-mute"
+    >
       {portLabel.yes}
-    </span><span class="port-name no">{portLabel.no}</span>{/if}
+    </span><span
+      class="absolute right-1.5 top-3/4 -translate-y-1/2 font-mono text-[10px] text-mute"
+    >
+      {portLabel.no}
+    </span>{/if}
 </div>
-
-<style>
-  .node-face {
-    position: relative;
-    width: 138px;
-    background: var(--card);
-    color: var(--ink);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 8px 12px;
-    text-align: left;
-  }
-  .selected {
-    border-color: var(--accent);
-  }
-  small,
-  .ports {
-    display: block;
-    font-size: 10px;
-    color: var(--mute);
-  }
-  strong {
-    font-size: 12px;
-  }
-  .branch {
-    padding-right: 32px;
-  }
-  .port-name {
-    position: absolute;
-    right: 6px;
-    font:
-      10px/1 Obel,
-      monospace;
-    color: var(--mute);
-    transform: translateY(-50%);
-  }
-  .yes {
-    top: 25%;
-  }
-  .no {
-    top: 77%;
-  }
-</style>
