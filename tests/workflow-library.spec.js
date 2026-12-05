@@ -13,14 +13,22 @@ test("Владелец создаёт воронку, меняет назван�
   await page.getByRole("button", { name: "Настройки магазина" }).click();
   await page.getByRole("tab", { name: "Сценарий" }).click();
   const picker = page.getByRole("combobox", { name: "Рабочий процесс" });
-  await picker.selectOption("$create");
-  await page.getByLabel("Название воронки").fill("Доставка");
-  await page.getByLabel("Фразы запуска").fill("где курьер");
+  await expect(
+    picker.getByRole("option", { name: /Создать|Изменить/ }),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Создать воронку", exact: true })
     .click();
+  await page.getByLabel("Название воронки").fill("Доставка");
+  await page.getByLabel("Фразы запуска").fill("где курьер");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Создать воронку", exact: true })
+    .click();
   await expect(picker.locator("option:checked")).toHaveText("Доставка");
-  await picker.selectOption("$edit");
+  await page
+    .getByRole("button", { name: "Изменить воронку", exact: true })
+    .click();
   await page.getByLabel("Название воронки").fill("Проверка доставки");
   await page.getByRole("button", { name: "Сохранить изменения" }).click();
   await expect(picker.locator("option:checked")).toHaveText(

@@ -1,5 +1,6 @@
 <script>
   import { Button } from "@ui-sdk/svelte/button";
+  import { Pencil, FilePlus } from "lucide-svelte";
   import { onMount } from "svelte";
   import { request } from "./api";
   import { workflows } from "./agent-workflows";
@@ -20,17 +21,11 @@
       error = e.message;
     }
   });
-  function select(e) {
-    const id = e.currentTarget.value;
-    if (!["$create", "$edit"].includes(id)) {
-      value = id;
-      return;
-    }
-    e.currentTarget.value = value;
-    mode = id;
+  function openForm(action) {
+    mode = action;
     error = "";
-    name = id === "$edit" ? current.name : "";
-    terms = id === "$edit" ? (current.phrases || []).join(", ") : "";
+    name = action === "edit" ? current.name : "";
+    terms = action === "edit" ? (current.phrases || []).join(", ") : "";
     dialog.showModal();
   }
   async function submit(e) {
@@ -39,7 +34,7 @@
     busy = true;
     error = "";
     try {
-      const edit = mode === "$edit";
+      const edit = mode === "edit";
       const result = await request(
         "/v1/response-flows",
         {
@@ -78,30 +73,41 @@
     aria-label="Рабочий процесс"
     class={ui.input + " min-w-0 truncate"}
     {value}
-    onchange={select}
+    onchange={(e) => (value = e.currentTarget.value)}
   >
     {#each choices as c}<option value={c.id}>{c.name}</option>{/each}<option
       value="order_triage"
     >
       Правила ответа по заказу
     </option>
-    <optgroup label="Воронки">
-      <option value="$create">Создать воронку…</option>{#if current}<option
-          value="$edit"
-        >
-          Изменить воронку…
-        </option>{/if}
-    </optgroup>
   </select>
 </label>
+{#if current}<Button
+    class={ui.icon + " shrink-0"}
+    aria-label="Изменить воронку"
+    title="Изменить воронку"
+    aria-haspopup="dialog"
+    onclick={() => openForm("edit")}
+  >
+    <Pencil />
+  </Button>{/if}
+<Button
+  class={ui.btn + " shrink-0 max-sm:px-2.5"}
+  aria-label="Создать воронку"
+  title="Создать воронку"
+  aria-haspopup="dialog"
+  onclick={() => openForm("create")}
+>
+  <FilePlus /><span class="max-md:sr-only">Создать воронку</span>
+</Button>
 <dialog
   bind:this={dialog}
   class="m-auto w-[min(26rem,calc(100%-2rem))] rounded-2xl border border-line bg-card p-5 text-ink"
-  aria-label={mode === "$edit" ? "Изменить воронку" : "Создать воронку"}
+  aria-label={mode === "edit" ? "Изменить воронку" : "Создать воронку"}
 >
   <form onsubmit={submit} class="grid gap-4">
     <h2 class={ui.h3}>
-      {mode === "$edit" ? "Изменить воронку" : "Создать воронку"}
+      {mode === "edit" ? "Изменить воронку" : "Создать воронку"}
     </h2>
     <label class={ui.label}>
       Название воронки<input
@@ -116,7 +122,7 @@
         class={ui.input}
         placeholder="Например: проверить доставку"
         bind:value={terms}
-        required={mode === "$create" || value.startsWith("custom-")}
+        required={mode === "create" || value.startsWith("custom-")}
       /><small class={ui.help}>
         Через запятую. После публикации совпадение с фразой запустит эту
         воронку.
@@ -125,7 +131,7 @@
     {#if error}<p role="status" class="text-danger">{error}</p>{/if}
     <div class={ui.actions}>
       <Button class={ui.primary} type="submit" disabled={busy || !name.trim()}>
-        {mode === "$edit" ? "Сохранить изменения" : "Создать воронку"}
+        {mode === "edit" ? "Сохранить изменения" : "Создать воронку"}
       </Button><Button
         type="button"
         class={ui.btn}
