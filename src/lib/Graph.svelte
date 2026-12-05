@@ -4,7 +4,7 @@
   import "@xyflow/svelte/dist/style.css";
   import { onMount, untrack } from "svelte";
   import { fly } from "svelte/transition";
-  import { CirclePlay, Plus, Trash2, Upload, Save } from "lucide-svelte";
+  import { CirclePlay, Plus, Trash2, Upload } from "lucide-svelte";
   import { ms } from "./motion.svelte.js";
   import { ui, cx } from "./ui.js";
   import { request } from "./api";
@@ -220,6 +220,7 @@
       if (next && kind !== "condition") connect(id, "next", next);
     }
     inspector = true;
+    showActions = false;
     selected = id;
   }
   function remove() {
@@ -287,6 +288,7 @@
         ...(agent ? { request_text: testText } : {}),
       });
       if (signature === checked) {
+        showActions = false;
         preview = evaluated;
         verified = checked;
       }
@@ -371,7 +373,13 @@
   <div class="workflow-editor">
     <div class="workflow-toolbar">
       <div class="flex flex-wrap items-center gap-2 text-[13px]">
-        <details bind:this={palette} class="group relative">
+        <details
+          bind:this={palette}
+          ontoggle={() => {
+            if (palette?.open) showActions = false;
+          }}
+          class="group relative"
+        >
           <summary
             aria-label="Добавить узел"
             class={ui.btn + " list-none cursor-pointer"}
@@ -406,76 +414,44 @@
           </div>
         </details>
         <Button
-          aria-label={inspector ? "Скрыть свойства" : "Показать свойства"}
           class={ui.btn}
+          aria-expanded={showActions}
           onclick={() => {
-            inspector = !inspector;
-            showActions = false;
+            showActions = !showActions;
+            if (palette) palette.open = false;
           }}
         >
-          <span class="sm:hidden">Свойства</span><span class="max-sm:hidden">
-            {inspector ? "Скрыть свойства" : "Показать свойства"}
-          </span>
+          <CirclePlay />Проверить сценарий
         </Button>
-        <Button
-          class={ui.btn + " sm:hidden!"}
-          aria-expanded={showActions}
-          onclick={() => (showActions = !showActions)}
-        >
-          Действия
-        </Button>
-        <span class="max-sm:hidden rounded-full bg-soft px-2.5 py-0.5">
-          Черновик {draft}
-        </span>
-        <span
-          class={cx(
-            "max-sm:hidden rounded-full px-2.5 py-0.5",
-            published ? "bg-ok-soft text-ok" : "bg-soft text-mute",
-          )}
-        >
-          {published
-            ? "Опубликована версия " + published
-            : "Публикаций пока нет"}
-        </span>
       </div>
-      <div
-        class:actions-visible={showActions}
-        class="workflow-actions flex flex-wrap items-end gap-2 [&_label]:min-w-32 [&_label]:max-w-56"
-      >
-        <label class={ui.label}>
-          Тестовый заказ<select class={ui.input} bind:value={sample}>
-            {#each samples as s}<option value={s.snapshot_ref}>
-                {s.order_ref}
-              </option>{/each}
-          </select>
-        </label>
-        {#if agent}<label class={ui.label}>
-            Тестовый запрос<input
-              class={ui.input}
-              bind:value={testText}
-              placeholder="Проверить заказ"
-            />
-          </label>{/if}
-        <div class={ui.actions}>
-          <Button class={ui.btn} disabled={busy} onclick={() => act("save")}>
-            <Save />Сохранить черновик графа
-          </Button>
-          <Button
-            class={ui.btn}
-            disabled={busy || !sample}
-            onclick={() => act("preview")}
-          >
-            <CirclePlay />Проверить черновик
-          </Button>
-          <Button
-            class={ui.primary}
-            disabled={busy || !preview || verified !== signature}
-            onclick={() => act("publish")}
-          >
-            <Upload />Опубликовать
-          </Button>
-        </div>
-      </div>
+      {#if showActions}<section
+          aria-label="Проверка сценария"
+          class="scenario-test-panel"
+        >
+          <label class={ui.label}>
+            Тестовый заказ<select class={ui.input} bind:value={sample}>
+              {#each samples as s}<option value={s.snapshot_ref}>
+                  {s.order_ref}
+                </option>{/each}
+            </select>
+          </label>
+          {#if agent}<label class={ui.label}>
+              Тестовый запрос<input
+                class={ui.input}
+                bind:value={testText}
+                placeholder="Проверить заказ"
+              />
+            </label>{/if}
+          <div class={ui.actions}>
+            <Button
+              class={ui.btn}
+              disabled={busy || !sample}
+              onclick={() => act("preview")}
+            >
+              <CirclePlay />Проверить черновик
+            </Button>
+          </div>
+        </section>{/if}
     </div>
     <div
       class={cx(
@@ -501,6 +477,7 @@
           onnodeclick={({ node }) => {
             selected = node.id;
             inspector = true;
+            showActions = false;
           }}
           isValidConnection={(c) =>
             valid(c.source, c.sourceHandle || "next", c.target)}
@@ -521,6 +498,14 @@
       {#if inspector}<aside
           class="workflow-inspector grid min-h-0 overflow-auto content-start gap-4 rounded-2xl border border-line bg-card p-4"
         >
+          <div class="flex items-center justify-between gap-2">
+            <strong>Свойства узла</strong><Button
+              class={ui.link}
+              onclick={() => (inspector = false)}
+            >
+              Закрыть свойства
+            </Button>
+          </div>
           <label class={ui.label}>
             Редактируемый узел<select class={ui.input} bind:value={selected}>
               {#each nodes as n}<option value={n.id}>
@@ -581,6 +566,18 @@
                     issue={promptIssue(node.data)}
                   />
                   <div class="grid gap-2 border-y border-line py-3">
+                    <label class={ui.label}>
+                      Заказ для проверки узла<select
+                        class={ui.input}
+                        bind:value={sample}
+                      >
+                        {#each samples as example}<option
+                            value={example.snapshot_ref}
+                          >
+                            {example.order_ref}
+                          </option>{/each}
+                      </select>
+                    </label>
                     <label class={ui.label}>
                       Сообщение для проверки<input
                         class={ui.input}
@@ -703,6 +700,13 @@
                     </select>
                   </label>
                 {/each}
+                {#if node.data.kind !== "ai"}<Button
+                    class={ui.btn}
+                    disabled={busy}
+                    onclick={() => act("save")}
+                  >
+                    Сохранить черновик графа
+                  </Button>{/if}
                 {#if selected !== entry}<Button
                     class={ui.btn + " justify-self-start text-danger"}
                     onclick={remove}
@@ -727,6 +731,13 @@
               {labels[preview.outcome_code] || preview.outcome_code}
             </strong>
           </div>
+          <Button
+            class={ui.primary + " justify-self-start"}
+            disabled={busy}
+            onclick={() => act("publish")}
+          >
+            <Upload />Опубликовать
+          </Button>
           {#if preview.answer}<p>{preview.answer}</p>{/if}
           <ol class="flex flex-wrap items-center gap-2 text-[13px]">
             {#each preview.path as id, i}

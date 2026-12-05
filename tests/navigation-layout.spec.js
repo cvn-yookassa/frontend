@@ -59,10 +59,16 @@ test("Поиск, недавние диалоги и границы редакт
         .evaluate((e) => e.scrollHeight - e.clientHeight),
     ).toBeLessThanOrEqual(1);
   }
-  await page.getByRole("button", { name: "Показать свойства" }).click();
+  await page
+    .locator(".svelte-flow__node")
+    .filter({ hasText: "Подготовить вывод" })
+    .click();
   const inspector = await page.locator(".workflow-inspector").boundingBox();
   expect(inspector.y + inspector.height).toBeLessThanOrEqual(541);
-  const actions = page.getByRole("button", { name: "Действия", exact: true });
+  const actions = page.getByRole("button", {
+    name: "Проверить сценарий",
+    exact: true,
+  });
   await actions.click();
   await expect(page.getByLabel("Тестовый заказ")).toBeVisible();
   const tabs = page.getByRole("tablist");

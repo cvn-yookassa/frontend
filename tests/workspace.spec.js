@@ -115,6 +115,7 @@ test("Beta: склад, публикация графа и модель", async 
   const editor = page.getByLabel("Редактируемый узел"),
     verify = page.getByRole("button", { name: "Проверить черновик" }),
     publish = page.getByRole("button", { name: "Опубликовать", exact: true });
+  await page.getByRole("button", { name: "Проверить сценарий" }).click();
   await verify.click();
   await expect(publish).toBeEnabled();
   async function add(kind, ref) {
@@ -133,7 +134,7 @@ test("Beta: склад, публикация графа и модель", async 
     .getByRole("button", { name: "Проверить и подключить склад" })
     .click();
   await expect(page.getByText("Подключён", { exact: true })).toBeVisible();
-  await expect(publish).toBeDisabled();
+  await expect(publish).toHaveCount(0);
   const cond = await add("Условие", "warehouse_available");
   const manual = await add("Ответ", "manual_review");
   await editor.selectOption(read);
@@ -143,9 +144,11 @@ test("Beta: склад, публикация графа и модель", async 
   await page.getByLabel("Переход · Нет").selectOption(manual);
   await editor.selectOption("q");
   await page.getByLabel("Переход · Нет").selectOption(read);
+  await page.getByRole("button", { name: "Проверить сценарий" }).click();
   await page.getByLabel("Тестовый заказ").selectOption("snap_b32");
   await verify.click();
   await expect(page.locator(".preview strong")).toHaveText("Ручная проверка");
+  await page.getByRole("button", { name: "Проверить сценарий" }).click();
   await page.getByLabel("Тестовый заказ").selectOption("snap_b31");
   await verify.click();
   await expect(page.locator(".preview strong")).toHaveText(

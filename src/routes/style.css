@@ -165,14 +165,9 @@
   flex-wrap: wrap;
   align-items: end;
   gap: 0.5rem 1rem;
-  max-height: 30%;
-  overflow: auto;
+  position: relative;
+  z-index: 9;
   padding: 0.2rem;
-}
-.workflow-toolbar details[open] > div {
-  position: fixed;
-  top: auto;
-  left: auto;
 }
 .workflow-body {
   flex: 1;
@@ -203,9 +198,6 @@
   .scenario-panel > label select {
     min-width: 0;
     width: 100%;
-  }
-  .workflow-toolbar {
-    max-height: 22%;
   }
 }
 @media (min-width: 1024px) {
@@ -244,30 +236,6 @@
   align-items: center;
 }
 @media (max-width: 639px) {
-  .workflow-toolbar {
-    position: relative;
-    z-index: 9;
-    max-height: none;
-    overflow: visible;
-  }
-  .workflow-toolbar details[open] > div {
-    position: absolute;
-  }
-  .workflow-actions {
-    display: none;
-  }
-  .workflow-actions.actions-visible {
-    display: flex;
-    position: absolute;
-    inset: 100% 0 auto;
-    max-height: 45dvh;
-    overflow: auto;
-    border: 1px solid var(--color-line);
-    border-radius: 0.75rem;
-    background: var(--color-card);
-    padding: 0.75rem;
-    box-shadow: 0 6px 18px #0001;
-  }
   .settings-page [role="tablist"] {
     display: grid;
     grid-template-columns: auto auto auto auto;
@@ -286,4 +254,20 @@
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.scenario-test-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: min(100%, 22rem);
+  max-height: min(50dvh, 22rem);
+  overflow: auto;
+  display: grid;
+  gap: 0.75rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.75rem;
+  background: var(--color-card);
+  padding: 1rem;
+  box-shadow: 0 4px 16px #0001;
 }
