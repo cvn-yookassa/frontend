@@ -27,11 +27,11 @@ npm run dev
 
 ```sh
 npm test
+node scripts/check-contracts.mjs
 npm run build
-npm run preview
 ```
 
-Тесты Playwright используют локальный Chrome и отдельную сборку. Переменная `PLAYWRIGHT_CHANNEL` выбирает другой установленный Chromium-канал. Геометрия панелей, карточек и редактора проверяется в реальном браузере.
+Тесты Playwright используют локальный Chrome, отдельную сборку и HTTP-двойник BFF. Переменная `PLAYWRIGHT_CHANNEL` выбирает другой Chromium-канал. В CI используется Chromium, установленный через Playwright. Геометрия панелей, карточек и редактора проверяется в реальном браузере.
 
 - [Аккаунты, полномочия и геометрия](tests/account.spec.js)
 - [Карточки, передача B31 и публикация графа](tests/workspace.spec.js)
@@ -41,9 +41,18 @@ npm run preview
 
 ## Подключение BFF
 
-При сборке с `VITE_API_MODE=live` Vite отключает HTTP-моки. В разработке `VITE_BFF_ORIGIN` задаёт адрес прокси. При развёртывании направьте `/auth`, `/idp` и `/v1` к сервисам на том же origin. Права, CSRF, версию намерения, роли согласования и идемпотентность проверяет сервер.
+Обычная сборка `npm run build` готовит статический кабинет для общего HTTPS-origin. Caddy из `deploy` направляет `/` к образу frontend на порту 8080, `/auth/*` и `/v1/*` к BFF, `/idp/*` к Keycloak. Права, CSRF, версию намерения, роли согласования и идемпотентность проверяет сервер. В `npm run dev` используйте `VITE_BFF_ORIGIN` для прокси к существующему стенду. HTTP-двойник доступен в локальной разработке и режиме `acceptance`.
 
 Клиент принимает поток `application/x-ndjson` или обычный `application/json` на `GET /v1/runs/{id}`. В демо каждая строка потока содержит снимок запуска. Поле `answer_text` накапливает ответ. У событий инструмента `call_id` связывает начало и завершение, `stage_code` указывает инструмент, `server` — имя MCP-сервера, `status` — результат шага. В демо операции, доставка и вызовы инструментов моделируются.
+
+## Контейнер и выпуск
+
+```sh
+docker build --tag orderrescue-frontend:local .
+node scripts/check-image.mjs orderrescue-frontend:local
+```
+
+Флаг `--browser` дополнительно проверяет в Chromium открытие входа и запросы к BFF на том же origin. Сборка проверяет контракт 1.4.1 и проходит сценарии кабинета на общих фикстурах. GitHub Actions публикует образ после успешных проверок при обновлении `main` или по тестовому тегу `frontend-test-*`. В сводке задачи публикации указан адрес `ghcr.io/cvn-yookassa/frontend@sha256:…` для манифеста стенда. У workflow репозитория `deploy` должен быть доступ на чтение пакета.
 
 [Контракт HTTP](src/lib/openapi.json) · [Тестовые данные](src/lib/fixtures.json) · [Правила разработки](CLAUDE.md)
 

@@ -1,0 +1,5 @@
+/src/lib/openapi.json -text
+/src/lib/fixtures.json -text
+/Dockerfile text eol=lf
+/Caddyfile text eol=lf
+/.github/workflows/*.yml text eol=lf
