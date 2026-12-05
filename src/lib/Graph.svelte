@@ -2,7 +2,7 @@
   import { Button } from "@ui-sdk/svelte/button";
   import { SvelteFlow, Background, Controls, MiniMap } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
-  import { onMount, untrack } from "svelte";
+  import { onMount, untrack, setContext } from "svelte";
   import { fly } from "svelte/transition";
   import { CirclePlay, Plus, Trash2, Upload } from "lucide-svelte";
   import { ms } from "./motion.svelte.js";
@@ -15,7 +15,6 @@
   import FlowNode from "./FlowNode.svelte";
   import { kinds, labels, refs, ports, portLabel } from "./flow-labels";
   import { dataSources } from "./agent-workflows";
-  import { nodeDetails } from "./flow-labels";
   let showActions = $state(false);
   let { workflow, warehouseSettings } = $props();
   const agent = $derived(workflow !== "order_triage");
@@ -79,6 +78,35 @@
       })),
     ];
   });
+  const canvasLabels = $derived(
+    new Map(
+      nodes.map((n) => [n.id, n.data.name || labels[n.data.ref] || n.id]),
+    ),
+  );
+  setContext("workflow-links", (id) => {
+    const name = (id) => canvasLabels.get(id) || id;
+    const outgoing = edges
+      .filter((e) => e.source === id)
+      .map(
+        (e) =>
+          (e.sourceHandle === "next" ? "" : portLabel[e.sourceHandle] + " → ") +
+          name(e.target),
+      );
+    const readers = nodes.flatMap((n) =>
+      Object.entries(n.data.inputs || {})
+        .filter(([, p]) => p?.split(".")[0] === id)
+        .map(([key, p]) => p.split(".")[1] + " → " + name(n.id) + " · " + key),
+    );
+    return {
+      active: inspector && selected === id,
+      outgoing,
+      readers,
+      describe: (path) => {
+        const [source, field] = path.split(".");
+        return name(source) + (field ? " · " + field : "");
+      },
+    };
+  });
   let definition = $derived({
     version: agent ? 2 : 1,
     entry,
@@ -93,7 +121,11 @@
     })),
   });
   let layout = $derived(
-    nodes.map((n) => ({ node_id: n.id, x: n.position.x, y: n.position.y })),
+    nodes.map((n) => ({
+      node_id: n.id,
+      x: n.position.x / 1.45,
+      y: n.position.y / 2.35,
+    })),
   );
   let signature = $derived(JSON.stringify([definition, sample, testText]));
   const edge = (from, port, to) => ({
@@ -124,8 +156,8 @@
             agent,
           },
           position: pos
-            ? { x: pos.x, y: pos.y }
-            : { x: Math.min(i, 3) * 175, y: i === 4 ? 100 : 0 },
+            ? { x: pos.x * 1.45, y: pos.y * 2.35 }
+            : { x: Math.min(i, 3) * 360, y: i === 4 ? 300 : 0 },
           deletable: n.id !== entry,
         };
       });
@@ -193,17 +225,26 @@
                 name: "Новый ИИ-узел",
                 model: models[0],
                 prompt: "{{input}}",
-                inputs: { input: "" },
+                inputs: {
+                  input:
+                    parent && ["start", "read", "ai"].includes(parent.type)
+                      ? parent.id +
+                        "." +
+                        (parent.type === "read" && parent.data.ref !== "request"
+                          ? "summary"
+                          : "text")
+                      : "",
+                },
               }
             : {}),
           ...(agent && kind === "response" ? { inputs: { answer: "" } } : {}),
           ...(agent && kind === "condition" ? { inputs: { records: "" } } : {}),
         },
         position: {
-          x: agent ? (parent?.position.x || 0) + 220 : 160 * (nodes.length % 4),
+          x: agent ? (parent?.position.x || 0) + 330 : 350 * (nodes.length % 4),
           y: agent
-            ? (parent?.position.y || 0) + 130
-            : 100 * Math.floor(nodes.length / 4),
+            ? (parent?.position.y || 0) + 250
+            : 280 * Math.floor(nodes.length / 4),
         },
       },
     ];
@@ -222,6 +263,88 @@
     inspector = true;
     showActions = false;
     selected = id;
+  }
+  let changeKind = $state("");
+  function conversion(n, kind) {
+    const ref = choices[kind][0];
+    const options = inputOptions(n.id);
+    const existing = Object.values(n.data.inputs || {}).filter((path) =>
+      options.some((opt) => opt.value === path),
+    );
+    const text =
+      existing[0] ||
+      options.find(
+        (o) => o.value.endsWith(".text") || o.value.endsWith(".summary"),
+      )?.value ||
+      "";
+    const records =
+      [...existing, ...options.map((o) => o.value)].find((v) =>
+        v.endsWith(".items"),
+      ) || "";
+    const data = {
+      kind,
+      ref,
+      agent,
+      receive: n.data.receive,
+      emit: n.data.emit,
+    };
+    if (kind === "ai")
+      Object.assign(data, {
+        name: n.data.name || "ИИ-обработка",
+        model: models[0],
+        prompt: "{{input}}",
+        inputs: { input: text },
+      });
+    if (agent && kind === "condition") data.inputs = { records };
+    if (agent && kind === "response") data.inputs = { answer: text };
+    const fields =
+      kind === "ai"
+        ? ["text", "data"]
+        : kind === "read"
+          ? ref === "request"
+            ? ["text"]
+            : ["items", "summary"]
+          : [];
+    const dropped = edges.filter(
+      (e) => e.source === n.id && !ports(kind).includes(e.sourceHandle),
+    );
+    const broken = nodes.flatMap((other) =>
+      Object.entries(other.data.inputs || {})
+        .filter(([, p]) => {
+          const [source, field] = (p || "").split(".");
+          return source === n.id && !fields.includes(field);
+        })
+        .map(([key]) => ({ other, key })),
+    );
+    return { data, dropped, broken };
+  }
+  function applyKind(n, kind) {
+    if (n.id === entry || !choices[kind] || kind === n.type) return;
+    const { data, dropped, broken } = conversion(n, kind);
+    edges = edges.filter((e) => !dropped.includes(e));
+    for (const { other, key } of broken)
+      other.data.inputs = { ...other.data.inputs, [key]: "" };
+    nodes = nodes.map((item) =>
+      item.id === n.id ? { ...item, type: kind, data } : item,
+    );
+    changeKind = "";
+    preview = null;
+    verified = "";
+    message = "Тип изменён. Сохраните черновик после редактирования.";
+  }
+  function openNode(id) {
+    selected = id;
+    inspector = true;
+    showActions = false;
+  }
+  function resetInspector(element) {
+    changeKind = "";
+    return {
+      update() {
+        element.scrollTop = 0;
+        changeKind = "";
+      },
+    };
   }
   function remove() {
     edges = edges.filter((e) => e.source !== selected && e.target !== selected);
@@ -361,7 +484,7 @@
         const on = at >= 0 && p[at + 1] === e.target;
         return {
           ...e,
-          animated: on,
+          animated: false,
           style: on ? "stroke: var(--accent); stroke-width: 2px" : undefined,
         };
       });
@@ -474,11 +597,7 @@
           {nodeTypes}
           fitView
           minZoom={0.2}
-          onnodeclick={({ node }) => {
-            selected = node.id;
-            inspector = true;
-            showActions = false;
-          }}
+          onnodeclick={({ node }) => openNode(node.id)}
           isValidConnection={(c) =>
             valid(c.source, c.sourceHandle || "next", c.target)}
           onbeforeconnect={(c) => {
@@ -491,45 +610,84 @@
             pannable
             zoomable
             class="max-sm:hidden"
-          />{#if canvas}<FitGraph container={canvas} />{/if}
+          />{#if canvas}<FitGraph
+              container={canvas}
+              names={canvasLabels}
+              focusId={agent ? selected : null}
+              {openNode}
+            />{/if}
         </SvelteFlow>
       </div>
 
       {#if inspector}<aside
+          use:resetInspector={selected}
           class="workflow-inspector grid min-h-0 overflow-auto content-start gap-4 rounded-2xl border border-line bg-card p-4"
         >
           <div class="flex items-center justify-between gap-2">
-            <strong>Свойства узла</strong><Button
+            <strong class="min-w-0 break-words">
+              {node?.data.name || labels[node?.data.ref] || "Узел"}
+            </strong><Button
               class={ui.link}
               onclick={() => (inspector = false)}
             >
               Закрыть свойства
             </Button>
           </div>
-          <label class={ui.label}>
-            Редактируемый узел<select class={ui.input} bind:value={selected}>
-              {#each nodes as n}<option value={n.id}>
-                  {n.data.name || labels[n.data.ref]} · {n.id}
-                </option>{/each}
-            </select>
-          </label>
           {#if node}
             {#key node.id}
               <div class="grid gap-4" in:fly={{ y: 4, duration: ms(140) }}>
-                {#if agent && node.data.kind !== "ai"}<header
-                    class="grid gap-1 border-b border-line pb-3"
-                  >
-                    <strong class="text-base">
-                      {node.data.name || labels[node.data.ref]}
-                    </strong>
-                    <p class="break-words text-sm text-mute">
-                      {nodeDetails(node.data).description}
-                    </p>
-                    <small class="font-mono text-xs text-mute">
-                      Выход · {nodeDetails(node.data).output}
-                    </small>
-                  </header>{/if}
-                {#if node.data.kind !== "ai"}
+                {#if node.id !== entry}
+                  <label class={ui.label}>
+                    Тип узла<select
+                      class={ui.input}
+                      value={changeKind || node.type}
+                      onchange={(e) =>
+                        (changeKind =
+                          e.currentTarget.value === node.type
+                            ? ""
+                            : e.currentTarget.value)}
+                    >
+                      {#each Object.keys(choices).filter((kind) => kind !== "start") as kind}<option
+                          value={kind}
+                        >
+                          {kinds[kind]}
+                        </option>{/each}
+                    </select>
+                  </label>
+                  {#if changeKind}
+                    {@const plan = conversion(node, changeKind)}
+                    <div class="grid gap-2 rounded-lg border border-line p-3">
+                      <p class="text-sm">
+                        Настройки «{kinds[node.type]}» будут заменены
+                        настройками «{kinds[changeKind]}».
+                      </p>
+                      {#each plan.dropped as edge}<small>
+                          Убрать переход «{portLabel[edge.sourceHandle]}» → {canvasLabels.get(
+                            edge.target,
+                          )}
+                        </small>{/each}
+                      {#each plan.broken as binding}<small>
+                          Потребуется новый источник для {canvasLabels.get(
+                            binding.other.id,
+                          )} · {binding.key}
+                        </small>{/each}
+                      <div class={ui.actions}>
+                        <Button
+                          class={ui.btn}
+                          onclick={() => applyKind(node, changeKind)}
+                        >
+                          Применить тип
+                        </Button><Button
+                          class={ui.link}
+                          onclick={() => (changeKind = "")}
+                        >
+                          Отмена
+                        </Button>
+                      </div>
+                    </div>
+                  {/if}
+                {/if}
+                {#if node.data.kind !== "ai" && choices[node.data.kind].length > 1}
                   <label class={ui.label}>
                     {kinds[node.data.kind]}<select
                       class={ui.input}
@@ -542,16 +700,15 @@
                     </select>
                   </label>
                 {/if}
+                {#if agent && ["start", "read"].includes(node.data.kind)}
+                  <Button class={ui.btn} onclick={() => add("ai")}>
+                    Добавить ИИ-обработку результата
+                  </Button>
+                {/if}
                 {#if ["warehouse_external", "warehouse_available"].includes(node.data.ref) && node.data.kind === "read"}
                   {@render warehouseSettings()}
                 {/if}
                 {#if node.data.kind === "ai"}
-                  <label class={ui.label}>
-                    Название узла<input
-                      class={ui.input}
-                      bind:value={node.data.name}
-                    />
-                  </label>
                   <label class={ui.label}>
                     Модель узла<select
                       class={ui.input}
@@ -565,6 +722,12 @@
                     inputs={node.data.inputs}
                     issue={promptIssue(node.data)}
                   />
+                  <label class={ui.label}>
+                    Название узла<input
+                      class={ui.input}
+                      bind:value={node.data.name}
+                    />
+                  </label>
                   <div class="grid gap-2 border-y border-line py-3">
                     <label class={ui.label}>
                       Заказ для проверки узла<select
@@ -671,7 +834,7 @@
                 {/if}
                 {#if preview?.trace && signature === verified}
                   {@const step = preview.trace.find((s) => s.id === node.id)}
-                  {#if step}<details open class="grid min-w-0">
+                  {#if step}<details class="grid min-w-0">
                       <summary>Данные тестового запуска</summary>
                       <pre
                         class="max-h-60 overflow-auto whitespace-pre-wrap break-all bg-soft p-2 text-xs">{JSON.stringify(
@@ -716,42 +879,39 @@
               </div>
             {/key}
           {/if}
+          <label class={ui.label}>
+            Редактируемый узел<select class={ui.input} bind:value={selected}>
+              {#each nodes as n}<option value={n.id}>
+                  {n.data.name || labels[n.data.ref]} · {n.id}
+                </option>{/each}
+            </select>
+          </label>
         </aside>{/if}
     </div>
 
     <div class="workflow-feedback">
       {#if preview && verified === signature}
         <section
-          class="preview grid gap-3 rounded-2xl border border-accent bg-accent-soft p-4"
-          in:fly={{ y: 6, duration: ms(180) }}
+          class="preview flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-card px-3 py-2"
         >
-          <div class="flex flex-wrap items-baseline justify-between gap-2">
-            <span class="text-[13px] text-mute">Результат проверки</span>
-            <strong class="text-base">
+          <div class="min-w-0 flex-1">
+            <span class="text-xs text-mute">Проверка завершена</span>
+            <strong class="block text-sm">
               {labels[preview.outcome_code] || preview.outcome_code}
             </strong>
+            {#if preview.answer}<p
+                class="max-h-20 overflow-auto break-words text-sm"
+              >
+                {preview.answer}
+              </p>{/if}
           </div>
           <Button
-            class={ui.primary + " justify-self-start"}
+            class={ui.primary}
             disabled={busy}
             onclick={() => act("publish")}
           >
             <Upload />Опубликовать
           </Button>
-          {#if preview.answer}<p>{preview.answer}</p>{/if}
-          <ol class="flex flex-wrap items-center gap-2 text-[13px]">
-            {#each preview.path as id, i}
-              <li
-                class="flex items-center gap-2"
-                in:fly={{ x: -6, duration: ms(160), delay: ms(i * 90) }}
-              >
-                {#if i}<span class="text-mute">→</span>{/if}
-                <span class="rounded-full bg-card px-2.5 py-0.5">
-                  {labels[nodes.find((n) => n.id === id)?.data.ref] || id}
-                </span>
-              </li>
-            {/each}
-          </ol>
         </section>
       {/if}
       {#if message}<p

@@ -18,10 +18,7 @@ test("Владелец меняет вход и промпт узла, чат в
   const canvas = page.locator(".canvas");
   await expect(canvas).toBeVisible();
   expect((await canvas.boundingBox()).width).toBeGreaterThan(1250);
-  await page
-    .locator(".svelte-flow__node")
-    .filter({ hasText: "Подготовить вывод" })
-    .click();
+  await page.getByLabel("Перейти к узлу").selectOption("analysis");
   await page.getByLabel("Редактируемый узел").selectOption("analysis");
   await page.getByLabel("Модель узла").selectOption("demo-json");
   await page
@@ -42,10 +39,7 @@ test("Владелец меняет вход и промпт узла, чат в
   ).toBeVisible();
   await page.getByLabel("Рабочий процесс").selectOption("overview");
   await page.getByLabel("Рабочий процесс").selectOption("refunds");
-  await page
-    .locator(".svelte-flow__node")
-    .filter({ hasText: "Подготовить вывод" })
-    .click();
+  await page.getByLabel("Перейти к узлу").selectOption("analysis");
   await expect(prompt).toHaveValue("Проверка обращения: {{evidence}}");
   await page.getByLabel("Заказ для проверки узла").selectOption("snap_a19");
   await page.getByLabel("Сообщение для проверки").fill("Тестовый возврат");
