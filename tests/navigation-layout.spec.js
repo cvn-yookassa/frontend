@@ -12,6 +12,18 @@ test("Поиск, недавние диалоги и границы редакт
   const recent = page.getByRole("region", { name: "Недавние диалоги" });
   await expect(page.locator("main").getByText("Недавние")).toHaveCount(0);
   await page.getByRole("button", { name: "Раскрыть панель" }).click();
+  const switcher = page.getByRole("button", { name: /^Сменить магазин/ });
+  const alignment = await switcher.evaluate((button) => {
+    const rect = button.getBoundingClientRect(),
+      label = button.querySelector("span").getBoundingClientRect();
+    return {
+      height: label.height,
+      offset: Math.abs(label.y + label.height / 2 - rect.y - rect.height / 2),
+    };
+  });
+  expect(alignment.height).toBe(16);
+  expect(alignment.offset).toBeLessThan(1);
+  await expect(page.locator(".rail-brand")).toHaveCount(0);
   await recent.getByRole("button").first().click();
   await expect(
     page.getByRole("heading", { name: "Разбор завершён" }),
@@ -50,4 +62,18 @@ test("Поиск, недавние диалоги и границы редакт
   await page.getByRole("button", { name: "Показать свойства" }).click();
   const inspector = await page.locator(".workflow-inspector").boundingBox();
   expect(inspector.y + inspector.height).toBeLessThanOrEqual(541);
+  const actions = page.getByRole("button", { name: "Действия", exact: true });
+  await actions.click();
+  await expect(page.getByLabel("Тестовый заказ")).toBeVisible();
+  const tabs = page.getByRole("tablist");
+  expect(
+    await tabs.evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    await page
+      .locator(".workflow-toolbar")
+      .evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await actions.click();
+  await expect(page.getByLabel("Тестовый заказ")).toBeHidden();
 });

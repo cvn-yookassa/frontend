@@ -17,7 +17,6 @@
     ScrollText,
     Search,
   } from "lucide-svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import { ui, badge, cx } from "./ui.js";
   import { request, demo } from "./api";
   import { roles, dateTime } from "./labels";
@@ -54,7 +53,6 @@
     minutes = $state(30),
     limit = $state(5000);
   let events = $state([]);
-  const wide = new MediaQuery("(min-width: 1024px)", true);
   const tabs = [
     { value: "rules", label: "Правила", icon: SlidersHorizontal },
     { value: "connections", label: "ИИ-провайдеры", icon: Plug },
@@ -427,33 +425,25 @@
 {/snippet}
 <section
   class:scenario-section={tab === "scenario"}
-  class="grid gap-6"
+  class="grid min-w-0 gap-1"
   aria-labelledby="settings-title"
 >
-  <header class={tab === "scenario" ? "sr-only" : "grid gap-1"}>
-    <small class={ui.eyebrow}>{storeName}</small>
-    <h1
-      id="settings-title"
-      class="text-3xl font-semibold tracking-tight lg:text-4xl"
-    >
+  <header class="flex min-w-0 flex-wrap items-baseline gap-x-3">
+    <h1 id="settings-title" class="text-xl font-semibold tracking-tight">
       Настройки магазина
     </h1>
+    <small class="text-sm text-mute">{storeName}</small>
   </header>
-
   <Tabs
     bind:value={tab}
-    orientation={wide.current && tab !== "scenario" ? "vertical" : "horizontal"}
+    orientation="horizontal"
     class={tab === "scenario"
       ? "scenario-tabs grid min-w-0 gap-2"
-      : "grid gap-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10"}
+      : "grid min-w-0 gap-4"}
   >
     <TabsList
       aria-label="Разделы настроек"
-      class={cx(
-        "flex gap-1 overflow-x-auto border-b border-line",
-        tab !== "scenario" &&
-          "lg:sticky lg:top-6 lg:flex-col lg:self-start lg:border-b-0",
-      )}
+      class="flex min-w-0 gap-1 overflow-x-auto border-b border-line"
     >
       {#each tabs as t}
         {@const Icon = t.icon}
@@ -477,6 +467,7 @@
             class={ui.input}
             type="number"
             min="0"
+            disabled={!loaded}
             bind:value={minutes}
           />
           <small class={ui.help}>
@@ -494,6 +485,7 @@
               type="number"
               step="0.01"
               min="0"
+              disabled={!loaded}
               bind:value={limit}
             />
             <small class={ui.help}>

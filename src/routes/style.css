@@ -213,3 +213,77 @@
     column-gap: 1rem;
   }
 }
+
+.settings-page {
+  padding: 0.5rem clamp(0.5rem, 1.8vw, 1.5rem) 0.5rem !important;
+}
+.scenario-settings > button {
+  align-self: flex-start;
+}
+.workflow-editor,
+.workflow-body,
+.workflow-feedback,
+.workflow-toolbar,
+.workflow-inspector {
+  min-width: 0;
+}
+.workflow-feedback {
+  overflow-wrap: anywhere;
+}
+
+.store-options > * {
+  font-size: 13px;
+  line-height: 16px;
+}
+.store-options small {
+  font-size: 11px;
+  line-height: 14px;
+  margin-top: 2px;
+}
+.rail-bottom button {
+  align-items: center;
+}
+@media (max-width: 639px) {
+  .workflow-toolbar {
+    position: relative;
+    z-index: 9;
+    max-height: none;
+    overflow: visible;
+  }
+  .workflow-toolbar details[open] > div {
+    position: absolute;
+  }
+  .workflow-actions {
+    display: none;
+  }
+  .workflow-actions.actions-visible {
+    display: flex;
+    position: absolute;
+    inset: 100% 0 auto;
+    max-height: 45dvh;
+    overflow: auto;
+    border: 1px solid var(--color-line);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+    padding: 0.75rem;
+    box-shadow: 0 6px 18px #0001;
+  }
+  .settings-page [role="tablist"] {
+    display: grid;
+    grid-template-columns: auto auto auto auto;
+    gap: 0;
+  }
+  .settings-page [role="tab"] {
+    justify-content: center;
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+  .settings-page [role="tab"] svg {
+    display: none;
+  }
+}
+.settings-page > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}

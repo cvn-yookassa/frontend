@@ -8,7 +8,7 @@
     response: MessageSquare,
   };
   import { Handle, Position } from "@xyflow/svelte";
-  import { kinds, labels, ports, portLabel } from "./flow-labels";
+  import { kinds, labels, ports, portLabel, nodeDetails } from "./flow-labels";
   let { data, selected } = $props();
   const positions = {
     left: Position.Left,
@@ -16,12 +16,13 @@
     top: Position.Top,
     bottom: Position.Bottom,
   };
+  let info = $derived(nodeDetails(data));
   let Icon = $derived(icons[data.kind]);
 </script>
 
 <div
   class={[
-    "relative w-[164px] rounded-lg border bg-card px-3 py-2 text-left text-xs text-ink in-[.in-path]:border-accent in-[.in-path]:bg-accent-soft",
+    "relative w-[205px] rounded-lg border bg-card px-3 py-2 text-left text-xs text-ink in-[.in-path]:border-accent in-[.in-path]:bg-accent-soft",
     selected ? "border-accent" : "border-line",
     data.kind === "condition" && "pr-8",
   ]}
@@ -35,6 +36,19 @@
   </small><strong class="mt-1 block text-sm">
     {data.name || labels[data.ref] || data.ref}
   </strong>
+  {#if data.agent}
+    <p
+      class="mt-1 line-clamp-2 text-xs leading-4 text-mute"
+      title={info.description}
+    >
+      {info.description}
+    </p>
+    <div
+      class="mt-2 border-t border-line pt-1 font-mono text-[10px] leading-4 text-mute"
+    >
+      Выход · {info.output}
+    </div>
+  {/if}
   {#if data.model}<small class="block truncate font-mono text-mute">
       {data.model}
     </small>{/if}

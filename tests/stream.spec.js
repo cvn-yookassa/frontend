@@ -4,6 +4,9 @@ test("Ответ приходит частями, отменённый разб�
   page,
 }) => {
   await page.goto("/");
+  await expect(
+    page.getByRole("region", { name: "Последняя проверка" }),
+  ).toBeVisible();
   const response = page.waitForResponse(
     (r) =>
       /\/v1\/runs\/[^/?]+(?:\?.*)?$/.test(r.url()) &&
@@ -21,9 +24,7 @@ test("Ответ приходит частями, отменённый разб�
     ),
   );
   await page.getByRole("button", { name: "Новый диалог" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Диалоги" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Диалоги" })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Разбор завершён" }),
   ).toHaveCount(0);

@@ -10,7 +10,7 @@ test("A19 — менеджер проверяет границы суммы и �
   await page.getByRole("button", { name: /A19/ }).click();
   const amount = page.getByLabel("Сумма возврата, ₽"),
     prepare = page.getByRole("button", { name: /Подготовить возврат/ });
-  await page.getByText("Другая", { exact: true }).click();
+  await page.getByText("Другая сумма", { exact: true }).click();
   for (const invalid of ["", "0", "1.005", "5000"]) {
     await amount.fill(invalid);
     await expect(prepare).toBeDisabled();
@@ -18,7 +18,7 @@ test("A19 — менеджер проверяет границы суммы и �
   await page.getByText("Весь остаток", { exact: true }).click();
   await expect(amount).toHaveCount(0);
   await expect(prepare).toContainText(/4\s?290/);
-  await page.getByText("Другая", { exact: true }).click();
+  await page.getByText("Другая сумма", { exact: true }).click();
   await amount.fill("1500");
   await expect(prepare).toContainText(/1\s?500/);
   await prepare.click();

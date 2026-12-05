@@ -36,3 +36,38 @@ export const refs = {
 export const ports = (kind) =>
   kind === "condition" ? ["yes", "no"] : kind === "response" ? [] : ["next"];
 export const portLabel = { yes: "Да", no: "Нет", next: "Далее" };
+
+export function nodeDetails(data) {
+  if (!data.agent) return { description: labels[data.ref], output: "" };
+  if (data.kind === "start")
+    return { description: "Получает сообщение из диалога", output: "text" };
+  if (data.kind === "read")
+    return {
+      description: {
+        request: "Текст текущего сообщения",
+        orders_find_exceptions: "Заказы с расхождениями",
+        order_get: "Заказы выбранного магазина",
+        payments_get: "Оплаты и их статусы",
+        stock_get: "Резервы товаров по заказам",
+        refunds_get: "Заказы с запросом на возврат",
+        totals: "Сводка по проверенным заказам",
+        warehouse_external: "Резервы подключённого склада",
+      }[data.ref],
+      output: data.ref === "request" ? "text" : "items, summary",
+    };
+  if (data.kind === "ai")
+    return { description: data.prompt, output: "text, data" };
+  if (data.kind === "condition")
+    return {
+      description:
+        "Есть записи в " +
+        (data.inputs?.records || "выбранном источнике") +
+        "?",
+      output: "branch",
+    };
+  return {
+    description:
+      "Отправляет " + (data.inputs?.answer || "результат") + " в диалог",
+    output: "text",
+  };
+}

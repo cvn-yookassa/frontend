@@ -14,6 +14,8 @@
   import FlowNode from "./FlowNode.svelte";
   import { kinds, labels, refs, ports, portLabel } from "./flow-labels";
   import { dataSources } from "./agent-workflows";
+  import { nodeDetails } from "./flow-labels";
+  let showActions = $state(false);
   let { workflow, warehouseSettings } = $props();
   const agent = $derived(workflow !== "order_triage");
   const url = $derived(
@@ -349,8 +351,15 @@
     <div class="workflow-toolbar">
       <div class="flex flex-wrap items-center gap-2 text-[13px]">
         <details bind:this={palette} class="group relative">
-          <summary class={ui.btn + " list-none cursor-pointer"}>
-            <Plus />Добавить узел
+          <summary
+            aria-label="Добавить узел"
+            class={ui.btn + " list-none cursor-pointer"}
+          >
+            <Plus /><span class="sm:hidden">Узел</span><span
+              class="max-sm:hidden"
+            >
+              Добавить узел
+            </span>
           </summary>
           <div
             class="absolute top-full z-20 mt-1 grid min-w-52 gap-1 rounded-xl border border-line bg-card p-2 shadow-lg"
@@ -375,13 +384,31 @@
             </Button>
           </div>
         </details>
-        <Button class={ui.btn} onclick={() => (inspector = !inspector)}>
-          {inspector ? "Скрыть свойства" : "Показать свойства"}
+        <Button
+          aria-label={inspector ? "Скрыть свойства" : "Показать свойства"}
+          class={ui.btn}
+          onclick={() => {
+            inspector = !inspector;
+            showActions = false;
+          }}
+        >
+          <span class="sm:hidden">Свойства</span><span class="max-sm:hidden">
+            {inspector ? "Скрыть свойства" : "Показать свойства"}
+          </span>
         </Button>
-        <span class="rounded-full bg-soft px-2.5 py-0.5">Черновик {draft}</span>
+        <Button
+          class={ui.btn + " sm:hidden!"}
+          aria-expanded={showActions}
+          onclick={() => (showActions = !showActions)}
+        >
+          Действия
+        </Button>
+        <span class="max-sm:hidden rounded-full bg-soft px-2.5 py-0.5">
+          Черновик {draft}
+        </span>
         <span
           class={cx(
-            "rounded-full px-2.5 py-0.5",
+            "max-sm:hidden rounded-full px-2.5 py-0.5",
             published ? "bg-ok-soft text-ok" : "bg-soft text-mute",
           )}
         >
@@ -391,7 +418,8 @@
         </span>
       </div>
       <div
-        class="flex flex-wrap items-end gap-2 [&_label]:min-w-32 [&_label]:max-w-56"
+        class:actions-visible={showActions}
+        class="workflow-actions flex flex-wrap items-end gap-2 [&_label]:min-w-32 [&_label]:max-w-56"
       >
         <label class={ui.label}>
           Тестовый заказ<select class={ui.input} bind:value={sample}>
@@ -482,6 +510,17 @@
           {#if node}
             {#key node.id}
               <div class="grid gap-4" in:fly={{ y: 4, duration: ms(140) }}>
+                {#if agent}<header class="grid gap-1 border-b border-line pb-3">
+                    <strong class="text-base">
+                      {node.data.name || labels[node.data.ref]}
+                    </strong>
+                    <p class="break-words text-sm text-mute">
+                      {nodeDetails(node.data).description}
+                    </p>
+                    <small class="font-mono text-xs text-mute">
+                      Выход · {nodeDetails(node.data).output}
+                    </small>
+                  </header>{/if}
                 <label class={ui.label}>
                   {kinds[node.data.kind]}<select
                     class={ui.input}

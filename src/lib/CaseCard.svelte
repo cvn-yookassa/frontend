@@ -16,8 +16,6 @@
     CreditCard,
     Package,
     ReceiptText,
-    Equal,
-    EqualNot,
     ChevronDown,
     ChevronRight,
   } from "lucide-svelte";
@@ -73,9 +71,12 @@
     reason === "MANUAL_REVIEW" || item.flow_outcome === "manual_review",
   );
   // Store and payment disagree when money arrived but the order still waits.
-  let mismatch = $derived(!!fact("STORE_WAITING") && !!fact("PAYMENT_SUCCEEDED"));
+  let mismatch = $derived(
+    !!fact("STORE_WAITING") && !!fact("PAYMENT_SUCCEEDED"),
+  );
   let verdict = $derived.by(() => {
-    if (manual) return "Агент не нашёл безопасного действия. Нужна ручная проверка.";
+    if (manual)
+      return "Агент не нашёл безопасного действия. Нужна ручная проверка.";
     if (mismatch)
       return `Покупатель оплатил ${rub(fact("PAYMENT_SUCCEEDED").amount_minor)}, а магазин всё ещё ждёт оплату.`;
     if (fact("STORE_WAITING") && fact("PAYMENT_CANCELED"))
@@ -89,13 +90,17 @@
   });
   let groups = $derived(
     ["orders", "payments", "stock"]
-      .map((source) => ({ source, rows: item.facts.filter((f) => f.source === source) }))
+      .map((source) => ({
+        source,
+        rows: item.facts.filter((f) => f.source === source),
+      }))
       .filter((g) => g.rows.length),
   );
-  const bad = (rows) => rows.some((f) => problemFacts.has(f.fact_code));
 
   let canWrite = $derived(live && role !== "viewer" && supported(item.ui));
-  let canRefund = $derived(canWrite && item.possible_actions?.includes("REFUND"));
+  let canRefund = $derived(
+    canWrite && item.possible_actions?.includes("REFUND"),
+  );
   let otherActions = $derived(
     canWrite ? item.possible_actions.filter((a) => a !== "REFUND") : [],
   );
@@ -118,17 +123,17 @@
           : Math.round((Number(custom) || 0) * 100),
   );
   let amountValid = $derived(
-    !!refund && amountMinor > 0 && amountMinor <= refund.available_minor &&
-      (mode !== "custom" || Math.abs(Number(custom) * 100 - amountMinor) < 0.000001),
+    !!refund &&
+      amountMinor > 0 &&
+      amountMinor <= refund.available_minor &&
+      (mode !== "custom" ||
+        Math.abs(Number(custom) * 100 - amountMinor) < 0.000001),
   );
   let returned = $derived(
     refund && payment?.amount_minor
       ? Math.max(0, payment.amount_minor - refund.available_minor)
       : 0,
   );
-  const pct = (v) =>
-    payment?.amount_minor ? Math.min(100, (v / payment.amount_minor) * 100) + "%" : "0%";
-
   async function loadHistory(open) {
     if (!open || history) return;
     try {
@@ -148,7 +153,9 @@
   >
     <b class="min-w-9 font-mono text-[13px]">{item.order_ref}</b>
     <span class="flex-1">{reasons[reason] || "Заказ"}</span>
-    <small class="text-xs text-mute group-hover:text-accent">Показать сверку</small>
+    <small class="text-xs text-mute group-hover:text-accent">
+      Показать сверку
+    </small>
     <ChevronRight />
   </button>
 {:else}
@@ -171,6 +178,39 @@
         Покупатель · {item.subject.customer.value} · {item.subject.phone.value}
       </p>{/if}
 
+    <section
+      aria-label="Сверка источников"
+      class="grid gap-1 border-y border-line py-3"
+    >
+      <h4 class="mb-1 text-xs font-medium text-mute">Сверка источников</h4>
+      {#each groups as g}
+        {@const Icon = icons[g.source] || Store}
+        <div class="source-line">
+          <span class="source-name">
+            <Icon />{sources[g.source] || g.source}
+          </span>
+          <div>
+            {#each g.rows as f}<p
+                class:text-danger={problemFacts.has(f.fact_code)}
+              >
+                {factLabels[f.fact_code] ||
+                  f.fact_code}{#if f.amount_minor != null}
+                  · {rub(f.amount_minor)}{/if}
+              </p>{/each}
+          </div>
+          <small class="text-mute" title="Время проверки">
+            {time(g.rows[0].checked_at)}
+          </small>
+        </div>
+      {/each}
+      {#if receipt}<div class="source-line">
+          <span class="source-name"><ReceiptText />Чек</span><span
+            role="status"
+          >
+            <span class="sr-only">Чек · </span>{receipts[receipt] || receipt}
+          </span>
+        </div>{/if}
+    </section>
     {#if item.refund_requests?.length}
       {#if item.refund_requests.length > 1}
         <fieldset class="grid gap-2">
@@ -189,7 +229,9 @@
               <span class="grid flex-1">
                 Обращение {r.refund_request_ref}
                 <small class="text-xs text-mute">
-                  {r.existing_intent_id ? "Операция уже подготовлена" : "Ждёт решения"}
+                  {r.existing_intent_id
+                    ? "Операция уже подготовлена"
+                    : "Ждёт решения"}
                 </small>
               </span>
               <b>{rub(r.requested_minor)}</b>
@@ -198,61 +240,64 @@
         </fieldset>
       {/if}
       {#if refund}
-        <div class="grid gap-3 rounded-lg bg-soft p-4" aria-label="Распределение суммы оплаты">
-          {#if payment?.amount_minor}
-            <div class="flex h-2 overflow-hidden rounded bg-card">
-              <i class="block h-full bg-mute transition-[width] duration-300" style:width={pct(returned)}></i>
-              <i
-                class="block h-full bg-accent transition-[width] duration-300"
-                style:width={pct(amountValid ? amountMinor : 0)}
-              ></i>
-            </div>
-          {/if}
-          <dl class="grid gap-1">
-            {#if payment?.amount_minor}<div class="flex justify-between gap-3">
-                <dt class="text-mute">Оплачено</dt>
-                <dd class="font-semibold">{rub(payment.amount_minor)}</dd>
-              </div>{/if}
-            {#if returned}<div class="flex justify-between gap-3">
-                <dt class="flex items-center gap-2 text-mute">
-                  <i class="size-2 rounded-sm bg-mute"></i>Уже возвращено
-                </dt>
-                <dd class="font-semibold">{rub(returned)}</dd>
-              </div>{/if}
-            <div class="flex justify-between gap-3">
-              <dt class="text-mute">Запрошено</dt>
-              <dd class="font-semibold">{rub(refund.requested_minor)}</dd>
-            </div>
-            <div class="flex justify-between gap-3">
-              <dt class="flex items-center gap-2 text-mute">
-                <i class="size-2 rounded-sm bg-accent"></i>Доступно к возврату
-              </dt>
-              <dd class="font-semibold">{rub(refund.available_minor)}</dd>
-            </div>
-          </dl>
-          <small class="text-xs text-mute">Обращение {refund.refund_request_ref}</small>
-        </div>
+        <dl
+          aria-label="Суммы возврата"
+          class="flex flex-wrap gap-x-6 gap-y-2 text-sm"
+        >
+          <div>
+            <dt class="text-xs text-mute">Запрошено</dt>
+            <dd class="font-semibold tabular-nums">
+              {rub(refund.requested_minor)}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-mute">Доступно к возврату</dt>
+            <dd class="font-semibold tabular-nums">
+              {rub(refund.available_minor)}
+            </dd>
+          </div>
+          {#if returned}<div>
+              <dt class="text-xs text-mute">Уже возвращено</dt>
+              <dd>{rub(returned)}</dd>
+            </div>{/if}
+        </dl>
         {#if linked}
-          <Button class={ui.btn + " justify-self-start"} onclick={() => onopenintent(refund.existing_intent_id)}>
+          <Button
+            class={ui.btn + " justify-self-start"}
+            onclick={() => onopenintent(refund.existing_intent_id)}
+          >
             Открыть операцию по обращению
           </Button>
         {:else if canRefund}
           <div class="grid gap-2">
-            <span class="text-[13px]" id={"amount-" + item.case_id}>Сумма возврата</span>
+            <span class="text-sm font-medium" id={"amount-" + item.case_id}>
+              Сколько вернуть?
+            </span>
             <SegmentedControl
               bind:value={mode}
               aria-labelledby={"amount-" + item.case_id}
               class={ui.segRoot + " justify-self-start"}
             >
               <SegmentedControlIndicator class={ui.segIndicator} />
-              <SegmentedControlItem value="requested" disabled={!requestedFits} class={ui.segItem}>
-                Запрошенная
+              <SegmentedControlItem
+                value="requested"
+                disabled={!requestedFits}
+                class={ui.segItem}
+              >
+                По обращению
               </SegmentedControlItem>
-              <SegmentedControlItem value="full" class={ui.segItem}>Весь остаток</SegmentedControlItem>
-              <SegmentedControlItem value="custom" class={ui.segItem}>Другая</SegmentedControlItem>
+              <SegmentedControlItem value="full" class={ui.segItem}>
+                Весь остаток
+              </SegmentedControlItem>
+              <SegmentedControlItem value="custom" class={ui.segItem}>
+                Другая сумма
+              </SegmentedControlItem>
             </SegmentedControl>
             {#if mode === "custom"}
-              <label class={ui.label + " mt-2 max-w-60"} transition:slide={{ duration: ms(150) }}>
+              <label
+                class={ui.label + " mt-2 max-w-60"}
+                transition:slide={{ duration: ms(150) }}
+              >
                 Сумма возврата, ₽<input
                   class={ui.input}
                   type="number"
@@ -262,7 +307,10 @@
                   bind:value={custom}
                 />
               </label>
-              {#if !amountValid}<small class="text-xs text-danger" role="status">
+              {#if !amountValid}<small
+                  class="text-xs text-danger"
+                  role="status"
+                >
                   Введите сумму от 0,01 до {rub(refund.available_minor)}
                 </small>{/if}
             {/if}
@@ -290,65 +338,25 @@
           </Button>
         {/if}
         {#each otherActions as a, i}
-          <Button class={i === 0 && !canRefund ? ui.primary : ui.btn} onclick={() => onprepare(a)}>
+          <Button
+            class={i === 0 && !canRefund ? ui.primary : ui.btn}
+            onclick={() => onprepare(a)}
+          >
             {actions[a] || a}
           </Button>
         {/each}
       </div>
     {:else if live && role === "viewer"}
-      <p class={ui.hint}>Доступ только для чтения. Операции готовит менеджер.</p>
+      <p class={ui.hint}>
+        Доступ только для чтения. Операции готовит менеджер.
+      </p>
     {/if}
 
-    <div class="grid gap-2 border-t border-line pt-4 sm:flex sm:flex-wrap sm:items-stretch" aria-label="Сверка источников">
-      {#each groups as g, i}
-        {@const Icon = icons[g.source] || Store}
-        {#if i === 1 && g.source === "payments" && groups[0].source === "orders"}
-          <span
-            class={cx(
-              "grid size-6 shrink-0 justify-self-center self-center place-items-center rounded-full [&_svg]:size-3.5",
-              mismatch ? "bg-danger-soft text-danger" : "text-ok",
-            )}
-            title={mismatch ? "Статусы расходятся" : "Статусы совпадают"}
-            aria-label={mismatch ? "Статусы расходятся" : "Статусы совпадают"}
-            in:fly={{ x: -4, duration: ms(200), delay: ms(150) }}
-          >
-            {#if mismatch}<EqualNot />{:else}<Equal />{/if}
-          </span>
-        {/if}
-        <section
-          class={cx(
-            "grid min-w-0 flex-[1_1_150px] content-start gap-1 rounded-lg border p-3",
-            bad(g.rows) ? "border-danger-line bg-danger-soft" : "border-line bg-paper",
-          )}
-          in:fly={{ y: 6, duration: ms(180), delay: ms(i * 70) }}
-        >
-          <h4 class="flex items-center gap-2 text-xs font-medium text-mute [&_svg]:size-3.5">
-            <Icon />{sources[g.source] || g.source}
-          </h4>
-          {#each g.rows as f}
-            <p class="flex flex-wrap justify-between gap-x-2 font-medium">
-              <span>{factLabels[f.fact_code] || f.fact_code}</span>
-              {#if f.amount_minor != null}<b>{rub(f.amount_minor)}</b>{/if}
-            </p>
-          {/each}
-          <small class="text-[11px] text-mute">Проверено в {time(g.rows[0].checked_at)}</small>
-        </section>
-      {/each}
-      {#if receipt}
-        <section
-          class="grid min-w-0 flex-[1_1_150px] content-start gap-1 rounded-lg border border-line bg-paper p-3"
-          in:fly={{ y: 6, duration: ms(180) }}
-        >
-          <h4 class="flex items-center gap-2 text-xs font-medium text-mute [&_svg]:size-3.5">
-            <ReceiptText />Чек
-          </h4>
-          <p class="font-medium" role="status">Чек · {receipts[receipt] || receipt}</p>
-        </section>
-      {/if}
-    </div>
-
     {#if item.flow_path}
-      <div class="logs grid gap-2 rounded-lg bg-soft p-3 text-xs" aria-label="Путь по сценарию магазина">
+      <div
+        class="logs grid gap-2 rounded-lg bg-soft p-3 text-xs"
+        aria-label="Путь по сценарию магазина"
+      >
         <span class="text-mute">Сценарий магазина</span>
         <ol class="flex flex-wrap gap-x-2 gap-y-1 font-mono">
           {#each item.flow_path as step, i}<li>
@@ -374,14 +382,18 @@
                   <li class="grid border-l-2 border-line pl-3">
                     <span>{states[ev.kind] || ev.kind}</span>
                     <small class="text-xs text-mute">
-                      {roles[ev.actor_role] || "Система"} · {dateTime(ev.observed_at)}{ev.refund_request_ref
+                      {roles[ev.actor_role] || "Система"} · {dateTime(
+                        ev.observed_at,
+                      )}{ev.refund_request_ref
                         ? " · " + ev.refund_request_ref
                         : ""}
                     </small>
                   </li>
                 {:else}<li class={ui.hint}>В этом снимке событий нет</li>{/each}
               </ol>
-              {#if history.has_older_authorized_events}<small class="text-xs text-mute">
+              {#if history.has_older_authorized_events}<small
+                  class="text-xs text-mute"
+                >
                   Показаны последние {history.limit} событий.
                 </small>{/if}
             {/if}
@@ -389,8 +401,48 @@
         </CollapsiblePanel>
       </Collapsible>
     {/if}
-    {#if compact}<Button class={ui.link + " justify-self-start"} onclick={() => (expanded = false)}>
+    {#if compact}<Button
+        class={ui.link + " justify-self-start"}
+        onclick={() => (expanded = false)}
+      >
         Свернуть
       </Button>{/if}
   </article>
 {/if}
+
+<style>
+  .source-line {
+    display: grid;
+    grid-template-columns: minmax(5.75rem, 0.35fr) minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 0.6rem;
+    padding: 0.25rem 0;
+    font-size: 0.8125rem;
+  }
+  .source-name {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--color-mute);
+  }
+  .source-name :global(svg) {
+    width: 0.875rem;
+    height: 0.875rem;
+    flex: none;
+  }
+  @media (max-width: 450px) {
+    .source-line {
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 0.125rem;
+    }
+    .source-line > div,
+    .source-line > [role="status"] {
+      grid-column: 1/-1;
+      grid-row: 2;
+    }
+    .source-line small {
+      grid-column: 2;
+      grid-row: 1;
+    }
+  }
+</style>

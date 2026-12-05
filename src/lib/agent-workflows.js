@@ -39,7 +39,7 @@ export function seedWorkflow(id) {
       row = y < 0 ? 2 : 3;
     }
     nodes.push({ id, kind, ref, receive, emit, ...settings });
-    layout.push({ node_id: id, x: col * 230, y: row * 145 });
+    layout.push({ node_id: id, x: col * 268, y: row * 172 });
   }
   function link(from, to, port = "next") {
     edges.push({ from, port, to });

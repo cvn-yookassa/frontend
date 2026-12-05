@@ -66,7 +66,7 @@
     workspaceSearch = $state(),
     theme = $state("system"),
     commands = $state([]),
-    summary = $state(null),
+    homeRun = $state(null),
     settingsTab = $state("rules"),
     auditOrder = $state("");
   let conditions = $state({
@@ -176,6 +176,19 @@
     csrf = r.headers.get("X-CSRF-Token");
     personas = r.ok ? await r.json() : [];
   }
+  async function loadHomeRun() {
+    const id = sess.last_run_id || history[0]?.id;
+    if (!id) {
+      homeRun = null;
+      return;
+    }
+    try {
+      homeRun = await api("/v1/runs/" + encodeURIComponent(id));
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      homeRun = null;
+    }
+  }
   async function boot() {
     screen = "loading";
     sess = await operation("GET /v1/session", {}, undefined);
@@ -195,8 +208,7 @@
       });
       await openRun(id);
     } else {
-      if (sess.last_run_id)
-        summary = await api("/v1/dashboard?run_id=" + sess.last_run_id);
+      await loadHomeRun();
       screen = "home";
     }
   }
@@ -239,7 +251,7 @@
       invalidate();
       reset();
       history = [];
-      summary = null;
+      homeRun = null;
       guard(boot);
     };
     guard(boot);
@@ -259,9 +271,10 @@
     sess = await api("/v1/session/switch", { target_tenant_ref: t });
     channel?.postMessage("switch");
     history = [];
-    summary = null;
+    homeRun = null;
     commands = await api("/v1/commands");
     if (demo) history = await api("/v1/mock/history");
+    await loadHomeRun();
     toast.success("Магазин переключён", { description: storeName });
   }
 
@@ -332,6 +345,7 @@
       if (token !== epoch) return;
       const e = await openRun(r.run_id, r.poll_after_ms);
       if (!e?.run || token !== epoch) return;
+      homeRun = e.run;
       history = [
         {
           id: r.run_id,
@@ -378,7 +392,6 @@
       query: new URLSearchParams({ run_id: id }),
     });
     if (run?.run_id !== id) return;
-    summary = value;
     push({ type: "dashboard", summary: value, run });
   }
   async function refreshDashboard(e) {
@@ -565,7 +578,7 @@
 
 {#snippet railLabel(text)}
   {#if expanded}<span
-      class="min-w-0 truncate text-[13px]"
+      class="min-w-0 truncate text-[13px] leading-4"
       in:fade={{ duration: ms(120) }}
     >
       {text}
@@ -703,7 +716,7 @@
             <UserRound />
           </b>
           {#if expanded}<span
-              class="account-copy min-w-0 text-sm font-medium [&_small]:block [&_small]:text-xs [&_small]:text-mute"
+              class="account-copy grid min-w-0 content-center gap-0.5 text-[13px] leading-4 font-medium [&_small]:truncate [&_small]:text-[11px] [&_small]:leading-3 [&_small]:text-mute"
               in:fade={{ duration: ms(120) }}
             >
               {roles[sess.role]}<small>{storeName}</small>
@@ -766,9 +779,9 @@
         class={cx(
           "mx-auto w-full px-4 pb-8 sm:px-6",
           screen === "settings" && settingsTab === "scenario"
-            ? "scenario-page max-w-none !p-2"
+            ? "scenario-page settings-page max-w-none"
             : screen === "settings"
-              ? "max-w-5xl pt-8"
+              ? "settings-page max-w-none"
               : "max-w-3xl",
           screen === "home" || screen === "login"
             ? "pt-6 md:pt-[clamp(48px,8vh,96px)]"
@@ -860,30 +873,52 @@
                 Диалоги
               </h1>
             </div>
-            <div
-              class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-y border-line py-4"
+            <section
+              aria-label="Последняя проверка"
+              class="grid gap-3 border-y border-line py-4"
             >
-              <p class="text-[15px]">
-                {#if summary || demo}
-                  {@const checked =
-                    summary?.totals.checked_orders ??
-                    (sess.active_tenant === "beta" ? 2 : 4)}
-                  {@const attention =
-                    summary?.totals.exception_orders ??
-                    (sess.active_tenant === "beta" ? 1 : 3)}
-                  <span class="block text-xs text-mute">Требуют внимания</span>
-                  <strong class="text-xl font-semibold tabular-nums">
-                    {attention} из {checked}
-                  </strong> заказов
-                {:else}Проверка заказов магазина{/if}
-              </p>
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 class="text-base font-semibold">Заказы для проверки</h2>
+                {#if homeRun && history.find((c) => c.id === homeRun.run_id)?.time}
+                  <small class="text-mute">
+                    Проверено в {history.find((c) => c.id === homeRun.run_id)
+                      .time}
+                  </small>
+                {/if}
+              </div>
+              {#each homeRun?.cases || [] as c}
+                <button
+                  class="flex min-h-11 items-center gap-3 border-b border-line py-2 text-left hover:text-accent"
+                  onclick={() =>
+                    guard(async () => {
+                      reset();
+                      screen = "chat";
+                      push({ type: "user", text: "Заказ " + c.order_ref });
+                      await openCase(c.case_id, homeRun);
+                    })}
+                >
+                  <b>{c.order_ref}</b><span class="flex-1">
+                    {c.reason_codes
+                      .map((code) => reasons[code] || "Проверить заказ")
+                      .join(" · ")}
+                  </span><ChevronRight class="size-4" />
+                </button>
+              {:else}
+                <p class="text-mute">
+                  {homeRun?.run_state === "COMPLETE"
+                    ? "При последней проверке проблемных заказов не найдено."
+                    : homeRun
+                      ? "Проверка ещё не дала полного результата."
+                      : "Запустите первый разбор заказов магазина."}
+                </p>
+              {/each}
               <Button
-                class={ui.primary}
+                class={ui.btn + " justify-self-start"}
                 onclick={() => guard(() => ask(quick[0].text))}
               >
                 {quick[0].text}<ChevronRight />
               </Button>
-            </div>
+            </section>
           </section>
           <section class="mt-7 grid gap-2" aria-label="Быстрые запросы">
             <h2 class="text-sm font-medium text-mute">Быстрые запросы</h2>
