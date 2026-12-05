@@ -38,12 +38,14 @@
   let msg = $state({}),
     stale = $state(false),
     loaded = $state(false);
-  let endpoint = $state("https://model.example.test/v1"),
-    model = $state("demo-model"),
+  const managedEndpoint = "https://opencode.ai/inference/go/openai/v1";
+  let endpoint = $state(demo ? "https://model.example.test/v1" : managedEndpoint),
+    model = $state(demo ? "demo-model" : ""),
     credential = $state(""),
     provider = $state(null),
     activeModel = $state(""),
     binding = $state(1);
+  let managedKey = $derived(!demo && endpoint.trim().replace(/\/$/, "") === managedEndpoint);
   let skill = $state(null),
     bindingName = $state("");
   let depth = $state(10),
@@ -177,14 +179,14 @@
         async () => {
           const ep = await request("/v1/ai/endpoints", {
             display_label: model,
-            base_url: endpoint,
+            base_url: endpoint.trim(),
           });
           provider = await request("/v1/ai/providers", {
             display_label: model,
             endpoint_ref: ep.endpoint_ref,
             model_id: model,
             adapter_kind: "openai_chat",
-            credential,
+            credential: managedKey ? "env:OPENCODE_GO_API_KEY" : credential,
           });
           credential = "";
         },
@@ -556,6 +558,9 @@
           <label class={ui.label}>
             Модель<input class={ui.input} bind:value={model} />
           </label>
+          {#if managedKey}
+            <p class={ui.help}>Ключ OpenCode Go берётся из настроек сервера.</p>
+          {:else}
           <label class={ui.label}>
             Ключ<input
               class={ui.input}
@@ -565,12 +570,13 @@
               placeholder={demo ? "Тестовое значение" : "API key"}
             />
           </label>
+          {/if}
         </div>
         {@render stepList("model")}
         <div class={ui.actions}>
           <Button
             class={ui.primary}
-            disabled={!model.trim() || !credential.trim() || !endpoint.trim()}
+            disabled={!model.trim() || (!managedKey && !credential.trim()) || !endpoint.trim()}
             onclick={connectModel}
           >
             Проверить и подключить модель
