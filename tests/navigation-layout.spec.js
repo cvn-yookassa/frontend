@@ -9,6 +9,19 @@ test("Поиск, недавние диалоги и границы редакт
     },
   });
   await page.goto("/");
+  const searchBounds = await page
+    .getByRole("searchbox")
+    .locator("..")
+    .boundingBox();
+  const deskBounds = await page.locator(".desk").boundingBox();
+  expect(
+    Math.abs(
+      searchBounds.x +
+        searchBounds.width / 2 -
+        deskBounds.x -
+        deskBounds.width / 2,
+    ),
+  ).toBeLessThan(2);
   const recent = page.getByRole("region", { name: "Недавние диалоги" });
   await expect(page.locator("main").getByText("Недавние")).toHaveCount(0);
   await page.getByRole("button", { name: "Раскрыть панель" }).click();
@@ -59,10 +72,7 @@ test("Поиск, недавние диалоги и границы редакт
         .evaluate((e) => e.scrollHeight - e.clientHeight),
     ).toBeLessThanOrEqual(1);
   }
-  await page
-    .locator(".svelte-flow__node")
-    .filter({ hasText: "Подготовить вывод" })
-    .click();
+  await page.getByLabel("Перейти к узлу").selectOption("analysis");
   const inspector = await page.locator(".workflow-inspector").boundingBox();
   expect(inspector.y + inspector.height).toBeLessThanOrEqual(541);
   const actions = page.getByRole("button", {

@@ -1,4 +1,11 @@
 <script>
+  import { onMount } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
+  const desktop = new MediaQuery("(min-width: 768px)", false);
+  let shortcut = $state("Ctrl K");
+  onMount(() => {
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) shortcut = "⌘ K";
+  });
   import { Search } from "lucide-svelte";
   import { request } from "./api";
   let { history, quick, commands, commandName, role, onpick } = $props();
@@ -99,18 +106,26 @@
 />
 <div
   bind:this={root}
-  class="relative z-30 w-full max-w-xl min-w-0"
+  class="relative z-30 mx-auto w-full max-w-2xl min-w-0"
   onfocusout={(e) => {
     if (!root.contains(e.relatedTarget)) opened = false;
   }}
 >
-  <label class="flex h-9 items-center gap-2 rounded-lg bg-soft px-3 text-mute">
-    <Search class="size-4 shrink-0" /><input
+  <label
+    class="flex h-10 cursor-text items-center gap-2.5 rounded-lg border border-mute/50 bg-card px-3 text-ink shadow-sm transition-colors hover:border-mute focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-soft"
+  >
+    <Search class="size-[18px] shrink-0" /><span
+      class="hidden text-sm font-semibold md:inline"
+    >
+      Поиск
+    </span><input
       bind:this={field}
       type="search"
       aria-label="Поиск по системе"
-      placeholder="Поиск по системе"
-      class="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none"
+      placeholder={desktop.current
+        ? "Заказы, диалоги, команды…"
+        : "Поиск по системе"}
+      class="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-mute outline-none"
       bind:value={query}
       oninput={() => {
         opened = true;
@@ -121,7 +136,12 @@
         index = 0;
       }}
       onkeydown={keys}
-    />
+    /><kbd
+      aria-hidden="true"
+      class="hidden shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-mute md:block"
+    >
+      {shortcut}
+    </kbd>
   </label>
   {#if opened}<section
       aria-label="Результаты поиска"

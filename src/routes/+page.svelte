@@ -720,7 +720,10 @@
     </div>
   </nav>
 
-  <div class="desk flex min-w-0 flex-1 flex-col">
+  <div
+    class:home-grid={screen === "home"}
+    class="desk flex min-w-0 flex-1 flex-col"
+  >
     {#if screen !== "login" && screen !== "loading" && sess}
       <header
         class="flex h-12 shrink-0 items-center justify-between border-b border-line bg-paper gap-2 px-3"
