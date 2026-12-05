@@ -1,171 +1,152 @@
 <script>
   import { replaceState } from "$app/navigation";
   import { tick, onMount, onDestroy } from "svelte";
+  import { fly, fade, slide } from "svelte/transition";
+  import { flip } from "svelte/animate";
   import {
     ArrowUp,
-    ArrowUpRight,
-    ChevronDown,
     ChevronRight,
     MessageSquare,
+    Menu,
     PanelLeft,
     SquarePen,
     UserRound,
-    Activity,
     Layers,
     RotateCcw,
-    Search,
-    SlidersHorizontal,
+    ChartColumn,
+    Settings2,
     Clock3,
     X,
     Check,
     Store,
-    SunMoon,
     LogOut,
-    CornerDownLeft,
-    Command,
+    Bookmark,
+    FlaskConical,
+    Search,
   } from "lucide-svelte";
-  import { fly, fade } from "svelte/transition";
-  import { MediaQuery } from "svelte/reactivity";
-  const motion = new MediaQuery("(prefers-reduced-motion: reduce)", true);
+  import { ui, cx } from "../lib/ui";
   import { Button } from "@ui-sdk/svelte/button";
-  import { labels as flowLabels } from "../lib/flow-labels";
+  import {
+    Toast,
+    ToastDescription,
+    ToastRegion,
+    ToastTitle,
+    toast,
+  } from "@ui-sdk/svelte/toast";
   import AgentActivity from "../lib/AgentActivity.svelte";
+  import RunAnswer from "../lib/RunAnswer.svelte";
+  import CaseCard from "../lib/CaseCard.svelte";
+  import OperationCard from "../lib/OperationCard.svelte";
+  import Dashboard from "../lib/Dashboard.svelte";
+  import WorkspaceSearch from "../lib/WorkspaceSearch.svelte";
+  import StoreSettings from "../lib/StoreSettings.svelte";
   import { readRun } from "../lib/run-stream";
-  import { supported, approver } from "../lib/cards";
   import { operation } from "../lib/client";
   import { request as api, demo, invalidate } from "../lib/api";
-  import Dashboard from "../lib/Dashboard.svelte";
-  import Admin from "../lib/Admin.svelte";
+  import { roles, access, reasons, errors, dateTime } from "../lib/labels";
+  import { ms, enter } from "../lib/motion.svelte.js";
   import "@fontsource-variable/inter";
   import "./style.css";
+
   let expanded = $state(false);
   let sess = $state(null),
-    screen = $state("home"),
+    screen = $state("loading"),
     panel = $state(""),
     input = $state(""),
-    title = $state(""),
-    run = $state(null),
-    item = $state(null),
-    intent = $state(null),
-    notice = $state(""),
-    extra = $state(""),
     busy = $state(false),
     error = $state(""),
     history = $state([]),
     personas = $state([]),
     csrf = $state(""),
-    amount = $state(0),
-    filter = $state(""),
+    workspaceSearch = $state(),
     theme = $state("system"),
-    partial = $state(false),
-    unknown = $state(false),
-    ambiguous = $state(false),
     commands = $state([]),
-    summary = $state(null);
-  let full = $state(false),
-    receiptState = $state("available");
-  let epoch = 0;
-  let stream;
-  let currentPeriod = $state("today");
-  let auditOrder = $state("");
-  let selectedRefund = $state(""),
-    auditEvidence = $state(null);
-  let refund = $derived(
-    item?.refund_requests?.find((r) => r.refund_request_ref === selectedRefund),
-  );
-  const factLabels = {
-    ORDER_FOUND: "Заказ найден",
-    STORE_WAITING: "Магазин ожидает оплату",
-    PAYMENT_CANCELED: "Попытка оплаты отменена",
-    PAYMENT_SUCCEEDED: "Оплата получена",
-    MATCH_VERIFIED: "Платёж связан с заказом",
-    RESERVATION_ACTIVE: "Бронь действует",
-    STOCK_UNAVAILABLE: "На складе нет остатка",
-  };
-  async function selectRefund(ref) {
-    selectedRefund = ref;
-    full = false;
-    const choice = item?.refund_requests?.find(
-      (r) => r.refund_request_ref === ref,
-    );
-    amount = (choice?.requested_minor ?? 0) / 100;
-    if (choice?.existing_intent_id && item.refund_requests.length > 1) {
-      const current = await api("/v1/intents/" + choice.existing_intent_id);
-      if (selectedRefund === ref) intent = current;
-    }
-  }
+    homeRun = $state(null),
+    settingsTab = $state("rules"),
+    auditOrder = $state("");
+  let conditions = $state({
+    partial: false,
+    unknown: false,
+    ambiguous: false,
+    receiptState: "available",
+  });
+
+  // The conversation is append-only: every answer, card and operation
+  // stays in the feed, and only the newest of each kind accepts actions.
+  let thread = $state([]);
+  let seq = 0,
+    epoch = 0,
+    stream;
+  let currentPeriod = "today";
+  const last = (type) => thread.findLast((e) => e.type === type);
+  let runE = $derived(last("run"));
+  let run = $derived(runE?.run);
+  let caseE = $derived(last("case"));
+  let intentE = $derived(last("intent"));
+  const at = (e) => (e ? thread.indexOf(e) : -1);
+  const terminal = (s) => ["REJECTED", "EXPIRED", "FAILED"].includes(s);
   let finished = $derived(
     ["FAILED", "PARTIAL", "COMPLETE"].includes(run?.run_state),
   );
-  const access = {
-    owner: "Настройки, аудит и подтверждение операций",
-    manager: "Разбор заказов и операции в пределах лимита",
-    viewer: "Просмотр заказов, фактов и сводок",
-  };
-  const roles = {
-      owner: "Владелец",
-      manager: "Менеджер",
-      viewer: "Наблюдатель",
-    },
-    reason = {
-      PAYMENT_MISSING: "Ожидает оплаты",
-      STORE_STATUS_DIFFERS: "Расхождение статусов",
-      REFUND_REQUESTED: "Запрошен возврат",
-      MANUAL_REVIEW: "Ручная проверка",
-    },
-    action = {
-      ISSUE_PAYMENT: "Создать ссылку",
-      ISSUE_INVOICE: "Выставить счёт",
-      FIX_ORDER: "Исправить статус",
-      REFUND: "Подготовить возврат",
-      SEND_MESSAGE: "Подготовить отправку",
-    },
-    approveLabel = {
-      REFUND: "Подтвердить возврат",
-      FIX_ORDER: "Подтвердить исправление статуса",
-      ISSUE_PAYMENT: "Подтвердить создание ссылки",
-      ISSUE_INVOICE: "Подтвердить выставление счёта",
-      SEND_MESSAGE: "Подтвердить отправку сообщения",
-    },
-    stateLabels = {
-      PREPARED: "Предпросмотр",
-      APPROVED: "Принято",
-      SENDING: "Отправляется",
-      SUBMITTED: "Обрабатывается",
-      UNKNOWN: "Исход уточняется",
-      SUCCEEDED: "Выполнено",
-      FAILED: "Отклонено",
-      REJECTED: "Отменено",
-      EXPIRED: "Срок истёк",
-    };
   let storeName = $derived(
     sess?.memberships.find((x) => x.tenant_ref === sess.active_tenant)?.label ||
       "Магазин",
   );
-  const rub = (v) =>
-    new Intl.NumberFormat("ru-RU", {
-      style: "currency",
-      currency: "RUB",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(v / 100);
-  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  let quick = $derived([
+    { icon: Layers, text: "Разобрать заказы" },
+    { icon: ChartColumn, text: "Сводка магазина" },
+    { icon: RotateCcw, text: "Проверить возвраты" },
+  ]);
+
+  let scrollArea = $state();
+  let following = $state(true);
+  let previousScrollTop = 0;
+  function scrollToLatest() {
+    following = true;
+    if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+  }
+  function trackScroll() {
+    if (screen !== "chat" || !scrollArea) return;
+    const { scrollTop, clientHeight, scrollHeight } = scrollArea;
+    if (scrollHeight - clientHeight - scrollTop <= 4) following = true;
+    else if (scrollTop < previousScrollTop - 1) following = false;
+    previousScrollTop = scrollTop;
+  }
+  function followThread(element) {
+    following = true;
+    let frame;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (following && element.isConnected) scrollToLatest();
+      });
+    });
+    observer.observe(element);
+    observer.observe(scrollArea || element.closest(".scroll-area"));
+    return {
+      destroy() {
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+      },
+    };
+  }
+  function push(entry) {
+    if (entry.type === "user") following = true;
+    thread.push({ key: ++seq, ...entry });
+    return thread[thread.length - 1];
+  }
+  function say(text, extra = {}) {
+    return push({ type: "note", text, ...extra });
+  }
+
   function reset() {
     epoch++;
+    stream?.abort();
     busy = false;
     screen = "home";
-    title = "";
-    run = null;
-    item = null;
-    intent = null;
-    extra = "";
+    thread = [];
     error = "";
-    panel = "";
     input = "";
-    stream?.abort();
-    auditEvidence = null;
-    selectedRefund = "";
-    notice = "";
     if (typeof window !== "undefined") replaceState("/", {});
   }
   async function guard(fn) {
@@ -174,20 +155,14 @@
       await fn();
     } catch (e) {
       if (e.name === "AbortError") return;
-      error =
-        {
-          SESSION_CONTEXT_CHANGED: "Магазин сменился. Обновите контекст.",
-          APPROVER_REQUIRED: "Требуется владелец магазина.",
-          VERSION_CHANGED: "Карточка устарела. Откройте её заново.",
-          OBJECT_NOT_FOUND: "Объект недоступен.",
-          INTENT_EXPIRED: "Срок согласования истёк.",
-          INVALID_FIELD: "Проверьте введённое значение.",
-        }[e.message] || e.message;
-      if (e.status === 401) await login();
+      const text = errors[e.message] || e.message;
+      if (e.status === 401) return login();
       if (e.message === "SESSION_CONTEXT_CHANGED") {
         reset();
         await boot();
       }
+      if (screen === "chat") say(text, { tone: "error" });
+      else error = text;
     }
   }
   async function login() {
@@ -196,7 +171,21 @@
     csrf = r.headers.get("X-CSRF-Token");
     personas = r.ok ? await r.json() : [];
   }
+  async function loadHomeRun() {
+    const id = sess.last_run_id || history[0]?.id;
+    if (!id) {
+      homeRun = null;
+      return;
+    }
+    try {
+      homeRun = await api("/v1/runs/" + encodeURIComponent(id));
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      homeRun = null;
+    }
+  }
   async function boot() {
+    screen = "loading";
     sess = await operation("GET /v1/session", {}, undefined);
     if (!sess.memberships.length || !sess.active_tenant) return login();
     commands = await api("/v1/commands");
@@ -204,19 +193,36 @@
     const url = new URL(location.href);
     if (url.searchParams.has("login")) return login();
     if (url.searchParams.has("intent")) {
-      intent = await api("/v1/intents/" + url.searchParams.get("intent"));
+      await openIntent(url.searchParams.get("intent"));
+    } else if (url.searchParams.has("run")) {
+      const id = url.searchParams.get("run");
       screen = "chat";
-      title = "Согласование операции";
-      if (intent.ui?.case_id)
-        item = await api("/v1/cases/" + intent.ui.case_id);
-      if (["APPROVED", "SENDING", "SUBMITTED"].includes(intent.intent_state))
-        await refreshOutcome(intent.intent_id, epoch);
-    } else if (url.searchParams.has("run"))
-      await openRun(url.searchParams.get("run"), "Разбор заказов");
-    else if (sess.last_run_id) {
-      summary = await api("/v1/dashboard?run_id=" + sess.last_run_id);
+      push({
+        type: "user",
+        text: history.find((h) => h.id === id)?.name || "Разбор заказов",
+      });
+      await openRun(id);
+    } else {
+      await loadHomeRun();
+      screen = "home";
     }
   }
+  async function openIntent(id) {
+    const sourceRun = run;
+    let caseEntry;
+    screen = "chat";
+    const intent = await api("/v1/intents/" + id);
+    if (intent.ui?.case_id) {
+      const c = await api("/v1/cases/" + intent.ui.case_id);
+      caseEntry = push({ type: "case", item: c, sourceRun, receipt: null });
+    }
+    const e = push({ type: "intent", intent, caseEntry, receipt: null });
+    replaceState("/?intent=" + id, {});
+    if (["APPROVED", "SENDING", "SUBMITTED"].includes(intent.intent_state))
+      await refreshOutcome(e, epoch);
+    else if (intent.intent_state === "SUCCEEDED") await loadReceipt(e);
+  }
+
   let dialog = $state();
   let panelTrigger;
   async function closePanel() {
@@ -233,6 +239,25 @@
   });
   let channel;
   onMount(() => {
+    const shortcut = async (e) => {
+      if (
+        !workspaceSearch ||
+        !(e.ctrlKey || e.metaKey) ||
+        e.altKey ||
+        e.shiftKey ||
+        !(e.code === "KeyK" || e.key.toLowerCase() === "k")
+      )
+        return;
+      if (document.querySelector("dialog[open]") && !panel) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (panel) await closePanel();
+      workspaceSearch?.focus();
+    };
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  });
+  onMount(() => {
     theme = localStorage.getItem("or-theme") || "system";
     applyTheme();
     channel = new BroadcastChannel("orderrescue-context");
@@ -240,7 +265,7 @@
       invalidate();
       reset();
       history = [];
-      summary = null;
+      homeRun = null;
       guard(boot);
     };
     guard(boot);
@@ -255,85 +280,99 @@
     localStorage.setItem("or-theme", theme);
   }
   async function switchStore(t) {
-    if (!t) return;
     reset();
+    await closePanel();
     sess = await api("/v1/session/switch", { target_tenant_ref: t });
     channel?.postMessage("switch");
     history = [];
-    summary = null;
+    homeRun = null;
     commands = await api("/v1/commands");
     if (demo) history = await api("/v1/mock/history");
+    await loadHomeRun();
+    toast.success("Магазин переключён", { description: storeName });
   }
-  async function openRun(id, name, fresh = false, delay = 0) {
-    if (!fresh) reset();
+
+  async function openRun(id, delay = 0) {
     const token = epoch;
-    screen = "chat";
-    busy = true;
-    title = name;
+    stream?.abort();
     stream = new AbortController();
+    const e = push({ type: "run", id, run: null, busy: true });
+    busy = true;
     replaceState("/?run=" + encodeURIComponent(id), {});
     try {
-      if (delay > 0) await pause(Math.min(delay, 30000));
+      if (delay > 0)
+        await new Promise((r) => setTimeout(r, Math.min(delay, 30000)));
       if (token !== epoch) return;
       for await (const snapshot of readRun(id, stream.signal)) {
         if (token !== epoch) return;
-        run = snapshot;
+        e.run = snapshot;
       }
     } finally {
+      e.busy = false;
       if (token === epoch) busy = false;
     }
+    return e;
   }
+
   async function ask(text = input, command = "") {
     text = text.trim();
     if (!text || busy) return;
+    if (screen !== "chat") {
+      thread = [];
+      screen = "chat";
+    }
+    input = "";
+    push({ type: "user", text });
     const match = text.match(/\b([ab]\d{2})\b/i);
     const dash = /сводк|дашборд|сколько заказов/i.test(text);
     if (/кто.*(подтверд|одобр|согласова)/i.test(text)) {
-      if (sess.role !== "owner") {
-        error = "Журнал действий доступен владельцу магазина.";
-        return;
-      }
-      auditOrder = match?.[1]?.toUpperCase() || "";
-      panel = "admin";
-      return;
+      if (sess.role !== "owner")
+        return say("Журнал действий доступен владельцу магазина.");
+      return audit(match?.[1]?.toUpperCase() || "");
     }
-    if (dash && run && finished && !item && !intent) {
-      await dashboard();
-      return;
-    }
+    if (!demo && dash && run && finished) return dashboard();
     if (
+      (!demo || !/склад|статус|отч[её]т|итог|остатк|вернуть/i.test(text)) &&
       !match &&
       !dash &&
       !command &&
       !/разб|заказ|проблем|плат[её]ж|возврат|проверь/i.test(text)
     ) {
-      error = "Уточните запрос: разобрать заказы или открыть сводку?";
-      return;
+      const current = epoch;
+      busy = true;
+      try {
+        const matched =
+          demo &&
+          (await api("/v1/mock/workflow-match?q=" + encodeURIComponent(text)))
+            .matched;
+        if (current !== epoch) return;
+        if (!matched)
+          return say("Уточните, что сделать. Я умею так:", {
+            chips: quick.map((q) => q.text),
+          });
+      } finally {
+        if (current === epoch) busy = false;
+      }
     }
     const period = command
       ? commands.find((c) => c.command_id === command)?.period_rule || "today"
       : /вчера/i.test(text)
         ? "yesterday"
         : "today";
-    reset();
     currentPeriod = period;
-    screen = "chat";
-    title = text;
-    busy = true;
     const token = epoch;
+    busy = true;
     try {
-      const r = await api(
-        "/v1/runs",
-        command
+      const r = await api("/v1/runs", {
+        ...(command
           ? { command_id: command }
-          : {
-              kind: "scan_exceptions",
-              period,
-            },
-      );
+          : { kind: "scan_exceptions", period }),
+        ...(demo ? { request_text: text } : {}),
+      });
       if (token !== epoch) return;
-      await openRun(r.run_id, text, true, r.poll_after_ms);
-      if (run?.run_id !== r.run_id) return;
+      const e = await openRun(r.run_id, r.poll_after_ms);
+      if (!e?.run || token !== epoch) return;
+      homeRun = e.run;
       history = [
         {
           id: r.run_id,
@@ -346,7 +385,7 @@
         ...history,
       ];
       if (/возврат/i.test(text) && !match) {
-        const found = run.cases.find((c) =>
+        const found = e.run.cases.find((c) =>
           c.reason_codes.includes("REFUND_REQUESTED"),
         );
         if (found) await openCase(found.case_id);
@@ -356,100 +395,105 @@
       if (token === epoch) busy = false;
     }
   }
-  async function loadMore() {
-    const current = run;
+
+  async function loadMore(e) {
+    const current = e.run;
     const page = await api(
       "/v1/runs/" +
         encodeURIComponent(current.run_id) +
         "?cursor=" +
         encodeURIComponent(current.next_cursor),
     );
-    if (
-      run?.run_id !== current.run_id ||
-      run.next_cursor !== current.next_cursor
-    )
-      return;
+    if (e.run.next_cursor !== current.next_cursor) return;
     const cases = new Map(current.cases.map((c) => [c.case_id, c]));
     for (const c of page.cases) cases.set(c.case_id, c);
-    run = { ...run, cases: [...cases.values()], next_cursor: page.next_cursor };
+    e.run = {
+      ...e.run,
+      cases: [...cases.values()],
+      next_cursor: page.next_cursor,
+    };
   }
   async function dashboard() {
     const id = run.run_id;
-    const result = await operation("GET /v1/dashboard", {}, undefined, {
+    const value = await operation("GET /v1/dashboard", {}, undefined, {
       query: new URLSearchParams({ run_id: id }),
     });
     if (run?.run_id !== id) return;
-    summary = result;
-    extra = "dashboard";
+    push({ type: "dashboard", summary: value, run });
   }
-  async function openCase(id) {
+  async function refreshDashboard(e) {
+    e.summary = await operation("GET /v1/dashboard", {}, undefined, {
+      query: new URLSearchParams({ run_id: e.run.run_id }),
+    });
+  }
+  async function openCase(id, sourceRun = run) {
     const token = epoch;
     const c = await api("/v1/cases/" + id);
     if (token !== epoch) return;
-    full = false;
-    item = c;
-    intent = null;
-    extra = "";
-    auditEvidence = null;
-    await selectRefund(
-      c.refund_requests?.length === 1
-        ? c.refund_requests[0].refund_request_ref
-        : "",
-    );
-    if (c.existing_intent_id)
-      intent = await api("/v1/intents/" + c.existing_intent_id);
-  }
-  async function prepare(type) {
-    const context = epoch,
-      caseId = item.case_id;
-    const b = { type, expected_case_version: item.case_version };
-    if (type === "REFUND") {
-      const r = refund;
-      if (!r) return;
-      Object.assign(b, {
-        payment_ref: r.payment_ref,
-        refund_request_ref: r.refund_request_ref,
-        ...(full
-          ? { mode: "full" }
-          : { mode: "partial", requested_minor: Math.round(amount * 100) }),
-      });
+    const e = push({ type: "case", item: c, sourceRun, receipt: null });
+    if (c.existing_intent_id) {
+      const intent = await api("/v1/intents/" + c.existing_intent_id);
+      if (token === epoch)
+        push({ type: "intent", intent, caseEntry: e, receipt: null });
     }
-    if (type === "SEND_MESSAGE")
-      Object.assign(b, {
-        template_id: "payment_ready",
-        source_intent_id: intent.intent_id,
-      });
-    const result = await api("/v1/cases/" + caseId + "/intents", b);
-    if (context !== epoch || item?.case_id !== caseId) return;
-    intent = result;
-    replaceState("/?intent=" + intent.intent_id, {});
+    const ref = c.facts.find((f) => f.object_ref)?.object_ref;
+    if (ref) e.receipt = await receiptState(c.case_id, ref);
   }
-  async function refreshOutcome(id, token) {
+  async function receiptState(caseId, ref) {
+    const out = await api(
+      "/v1/cases/" + caseId + "/receipts?object_ref=" + encodeURIComponent(ref),
+    );
+    return out.state;
+  }
+  async function loadReceipt(e) {
+    const c = e.caseEntry?.item;
+    if (!c) return;
+    const ref =
+      e.intent.object_ref ||
+      c.facts.find((f) => f.object_ref)?.object_ref ||
+      e.intent.intent_id;
+    e.receipt = await receiptState(c.case_id, ref);
+  }
+  async function prepare(type, payload = {}) {
+    const context = epoch,
+      caseEntry = caseE,
+      item = caseEntry.item;
+    const body = { type, expected_case_version: item.case_version, ...payload };
+    if (type === "SEND_MESSAGE")
+      Object.assign(body, {
+        template_id: "payment_ready",
+        source_intent_id: intentE.intent.intent_id,
+      });
+    const result = await api("/v1/cases/" + item.case_id + "/intents", body);
+    if (context !== epoch) return;
+    push({ type: "intent", intent: result, caseEntry, receipt: null });
+    replaceState("/?intent=" + result.intent_id, {});
+  }
+  async function refreshOutcome(e, token) {
+    const id = e.intent.intent_id;
     while (token === epoch) {
       const next = await api("/v1/intents/" + id);
-      if (token !== epoch || intent?.intent_id !== id) return;
-      intent = next;
-      if (
-        next.intent_state === "SUCCEEDED" &&
-        next.preview?.type === "REFUND" &&
-        item
-      ) {
-        const updated = await api("/v1/cases/" + item.case_id);
-        if (token !== epoch || intent?.intent_id !== id) return;
-        item = updated;
+      if (token !== epoch) return;
+      e.intent = next;
+      if (next.intent_state === "SUCCEEDED") {
+        if (next.preview?.type === "REFUND" && e.caseEntry) {
+          const updated = await api("/v1/cases/" + e.caseEntry.item.case_id);
+          if (token !== epoch) return;
+          e.caseEntry.item = updated;
+        }
+        await loadReceipt(e);
       }
       if (!["SENDING", "APPROVED", "SUBMITTED"].includes(next.intent_state))
         break;
-      await pause(550);
+      await new Promise((r) => setTimeout(r, 550));
     }
   }
-  async function decide(op) {
+  async function decide(e, op) {
     if (busy) return;
     busy = true;
     const token = epoch;
     try {
-      const i = intent;
-      const headers = { "If-Match": '"' + i.version + '"' };
+      const i = e.intent;
       await api(
         "/v1/intents/" + i.intent_id + "/" + op,
         op === "approve"
@@ -458,43 +502,32 @@
                 i.action_token || i.ui?.primary_action?.action_token,
             }
           : {},
-        { headers },
+        { headers: { "If-Match": '"' + i.version + '"' } },
       );
-      await refreshOutcome(i.intent_id, token);
+      await refreshOutcome(e, token);
     } finally {
       if (token === epoch) busy = false;
     }
   }
-  async function receipt() {
-    const out = await api(
-      "/v1/cases/" +
-        item.case_id +
-        "/receipts?object_ref=" +
-        encodeURIComponent(
-          intent?.object_ref ||
-            item.facts.find((f) => f.object_ref)?.object_ref ||
-            intent?.intent_id,
-        ),
+  async function copyLink(e, kind) {
+    await navigator.clipboard.writeText(
+      location.origin + "/?intent=" + e.intent.intent_id,
     );
-    extra =
-      "Чек · " +
-      ({
-        available: "зарегистрирован",
-        empty: "пока отсутствует",
-        stale: "данные устарели",
-        unavailable: "источник недоступен",
-      }[out.state] || out.state);
-  }
-  async function evidence() {
-    const q = new URLSearchParams({
-      run_id: run.run_id,
-      case_id: item.case_id,
-      limit: run.evidence_limit,
-      before_seq: run.before_seq,
+    toast.success("Ссылка скопирована", {
+      description:
+        kind === "owner"
+          ? "Отправьте её владельцу: он откроет операцию и подтвердит её."
+          : "Ссылка ведёт на эту операцию для проверки по журналу.",
     });
-    const v = await api("/v1/evidence/audit?" + q);
-    if (run?.run_id === q.get("run_id") && item?.case_id === q.get("case_id"))
-      auditEvidence = v;
+  }
+  async function evidence({ sourceRun, item }) {
+    const q = new URLSearchParams({
+      run_id: sourceRun.run_id,
+      case_id: item.case_id,
+      limit: sourceRun.evidence_limit,
+      before_seq: sourceRun.before_seq,
+    });
+    return api("/v1/evidence/audit?" + q);
   }
   async function saveCmd(scope, reasonFilter = "all") {
     await api("/v1/commands", {
@@ -505,7 +538,54 @@
       scope,
     });
     commands = await api("/v1/commands");
-    notice = "Команда сохранена";
+    toast.success("Быстрый запрос сохранён", {
+      description:
+        scope === "shared"
+          ? "Кнопка появится у всех сотрудников магазина."
+          : "Запрос появится на главном экране.",
+    });
+  }
+  async function audit(order) {
+    const a = await api(
+      "/v1/audit?from=2000-01-01T00:00:00Z&to=" +
+        encodeURIComponent(new Date().toISOString()),
+    );
+    const events = [...a.events]
+      .reverse()
+      .filter(
+        (e) =>
+          !order || e.case_id?.toLowerCase() === "case_" + order.toLowerCase(),
+      );
+    push({ type: "audit", order, events });
+  }
+  function openSettings(tab = "rules", order = "") {
+    settingsTab = tab;
+    auditOrder = order;
+    screen = "settings";
+    replaceState("/", {});
+  }
+  async function inspect(ev) {
+    reset();
+    if (ev.intent_id) await openIntent(ev.intent_id);
+    else {
+      screen = "chat";
+      push({ type: "user", text: "История заказа" });
+      await openCase(ev.case_id);
+    }
+  }
+  const commandName = (c) =>
+    ({ daily_scan: "Ежедневный разбор" })[c.label_code] ||
+    c.label ||
+    "Быстрый запрос";
+  const commandHint = (c) =>
+    c.filters?.reason_codes?.length
+      ? reasons[c.filters.reason_codes[0]]
+      : c.scope === "shared"
+        ? "для всех"
+        : "";
+  async function setCondition(next) {
+    Object.assign(conditions, next);
+    await api("/v1/mock/conditions", { ...conditions });
   }
 </script>
 
@@ -516,14 +596,119 @@
       e.preventDefault();
       closePanel();
     }
-    if ((e.ctrlKey || e.metaKey) && e.key === "k") {
-      e.preventDefault();
-      panel = panel === "history" ? "" : "history";
-    }
   }}
 />
-<div class="shell" class:expanded class:login-shell={screen === "login"}>
-  <nav class="rail" aria-label="Навигация кабинета">
+
+{#snippet railLabel(text)}
+  {#if expanded}<span
+      class="min-w-0 truncate text-[13px] leading-4"
+      in:fade={{ duration: ms(120) }}
+    >
+      {text}
+    </span>{/if}
+{/snippet}
+
+{#snippet navItem(
+  Icon,
+  label,
+  action,
+  mobile,
+  current = false,
+  accessibleName = label,
+)}
+  <Button
+    class={mobile ? ui.row + " justify-start px-2" : ""}
+    aria-label={accessibleName}
+    aria-current={current ? "page" : undefined}
+    title={accessibleName}
+    onclick={action}
+  >
+    <Icon class="size-[18px] shrink-0" />
+    {#if mobile}{label}{:else}{@render railLabel(label)}{/if}
+  </Button>
+{/snippet}
+{#snippet recentChats(mobile)}
+  {#if history.length}
+    <section
+      aria-label="Недавние диалоги"
+      class="min-h-0 min-w-0 overflow-y-auto border-t border-line pt-3"
+    >
+      <h2 class="mb-1 px-2 text-xs font-medium text-mute">Недавние</h2>
+      {#each history.slice(0, 5) as chat (chat.id)}
+        <button
+          title={chat.name}
+          class="flex min-h-10 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left text-sm hover:bg-soft"
+          onclick={() =>
+            guard(async () => {
+              if (mobile) await closePanel();
+              reset();
+              screen = "chat";
+              push({ type: "user", text: chat.name });
+              await openRun(chat.id);
+            })}
+        >
+          <MessageSquare class="size-[18px] shrink-0" /><span class="truncate">
+            {chat.name}
+          </span>
+        </button>
+      {/each}
+    </section>
+  {/if}
+{/snippet}
+{#snippet mainLinks(mobile)}
+  {@render navItem(
+    SquarePen,
+    "Новый диалог",
+    async () => {
+      if (mobile) await closePanel();
+      reset();
+    },
+    mobile,
+    screen === "home",
+  )}
+  {#if sess?.role === "owner"}
+    {@render navItem(
+      Settings2,
+      "Настройки магазина",
+      async () => {
+        if (mobile) await closePanel();
+        openSettings();
+      },
+      mobile,
+      screen === "settings",
+    )}
+  {/if}
+{/snippet}
+{#snippet storeLinks(mobile)}
+  {#if demo && sess}
+    {@render navItem(
+      FlaskConical,
+      "Условия демо",
+      () => (panel = "demo"),
+      mobile,
+    )}
+  {/if}
+  {#if sess?.memberships.length > 1}
+    {@render navItem(
+      Store,
+      "Сменить магазин",
+      () => (panel = "stores"),
+      mobile,
+      false,
+      "Сменить магазин: " + storeName,
+    )}
+  {/if}
+{/snippet}
+
+<div class="flex h-dvh overflow-hidden bg-paper text-ink">
+  <nav
+    class={cx(
+      "rail flex max-md:hidden shrink-0 flex-col gap-1 overflow-y-auto overflow-x-hidden border-r border-line bg-card p-2 transition-[width] duration-150 [&_button]:flex [&_button]:h-11 [&_button]:shrink-0 [&_button]:items-center [&_button]:gap-3 [&_button]:rounded-lg [&_button]:px-[13px] [&_button]:text-left [&_button]:hover:bg-soft [&_button[aria-current=page]]:bg-soft [&_svg]:size-[18px] [&_svg]:shrink-0",
+      expanded ? "w-[220px]" : "w-[60px]",
+      (screen === "login" || screen === "loading") && "hidden",
+    )}
+    aria-label="Навигация кабинета"
+  >
     <Button
       class="rail-toggle"
       aria-label={expanded ? "Свернуть панель" : "Раскрыть панель"}
@@ -531,55 +716,14 @@
       onclick={() => (expanded = !expanded)}
       title={expanded ? "Свернуть панель" : "Раскрыть панель"}
     >
-      <PanelLeft size={19} />{#if expanded}<span
-          in:fade={{ duration: motion.current ? 0 : 120 }}
-        >
-          Свернуть панель
-        </span>{/if}
+      <PanelLeft />{@render railLabel("Свернуть панель")}
     </Button>
-    <Button
-      class="rail-brand"
-      aria-label="OrderRescue"
-      onclick={reset}
-      title="OrderRescue"
+    {@render mainLinks(false)}
+    {#if expanded && sess}{@render recentChats(false)}{/if}
+    <div
+      class="rail-bottom mt-auto grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 border-t border-line pt-2"
     >
-      <b class="mark"><Layers size={17} /></b>{#if expanded}<span
-          in:fade={{ duration: motion.current ? 0 : 120 }}
-        >
-          OrderRescue
-        </span>{/if}
-    </Button>
-    <Button aria-label="Новый диалог" onclick={reset} title="Новый диалог">
-      <SquarePen size={18} />{#if expanded}<span
-          in:fade={{ duration: motion.current ? 0 : 120 }}
-        >
-          Новый диалог
-        </span>{/if}
-    </Button>
-    <Button
-      aria-label="История диалогов"
-      onclick={() => (panel = "history")}
-      title="История диалогов"
-    >
-      <Clock3 size={18} />{#if expanded}<span
-          in:fade={{ duration: motion.current ? 0 : 120 }}
-        >
-          История диалогов
-        </span>{/if}
-    </Button>
-    <div class="rail-bottom">
-      {#if demo && expanded}<small class="demo"><i></i> Демо</small>{/if}
-      {#if sess?.memberships.length > 1}<Button
-          aria-label={"Сменить магазин: " + storeName}
-          onclick={() => (panel = "stores")}
-          title={"Сменить магазин: " + storeName}
-        >
-          <Store size={18} />{#if expanded}<span
-              in:fade={{ duration: motion.current ? 0 : 120 }}
-            >
-              {storeName}
-            </span>{/if}
-        </Button>{/if}
+      {@render storeLinks(false)}
       {#if sess}<Button
           class="account-trigger"
           aria-label="Аккаунт"
@@ -588,475 +732,428 @@
           onclick={() => (panel = "account")}
           title={"Аккаунт · " + roles[sess.role]}
         >
-          <b class="profile-avatar" aria-hidden="true">
-            <UserRound size={18} />
+          <b
+            class="profile-avatar grid size-[18px] shrink-0 place-items-center rounded-full bg-soft ring-4 ring-soft"
+            aria-hidden="true"
+          >
+            <UserRound />
           </b>
-          <span class="account-copy">
-            Аккаунт<small>{roles[sess.role]}</small>
-          </span>
+          {#if expanded}<span
+              class="account-copy grid min-w-0 content-center gap-0.5 text-[13px] leading-4 font-medium [&_small]:truncate [&_small]:text-[11px] [&_small]:leading-3 [&_small]:text-mute"
+              in:fade={{ duration: ms(120) }}
+            >
+              {roles[sess.role]}<small>{storeName}</small>
+            </span>{/if}
         </Button>{/if}
     </div>
   </nav>
-  <div class="desk">
-    <div class="scroll-area">
-      <main class:conversation={screen === "chat"}>
-        {#if screen === "login"}<section class="sign-in">
-            <h1>Вход в кабинет</h1>
-            {#if personas.length}<p>
-                Выберите магазин и роль для демонстрации.
-              </p>
-              {#each [...new Set(personas.map((p) => p.label))] as label}<section
-                  class="persona-group"
-                >
+
+  <div
+    class:workspace-grid={screen === "home" || screen === "chat"}
+    class="desk flex min-w-0 flex-1 flex-col"
+  >
+    {#if screen !== "login" && screen !== "loading" && sess}
+      <header
+        class="flex h-12 shrink-0 items-center justify-between border-b border-line bg-paper gap-2 px-3"
+      >
+        <Button
+          class={ui.icon + " md:hidden!"}
+          aria-label="Открыть меню"
+          aria-haspopup="dialog"
+          aria-expanded={panel === "menu"}
+          onclick={() => (panel = "menu")}
+        >
+          <Menu />
+        </Button>
+        {#key sess.active_tenant + ":" + sess.session_epoch}
+          <WorkspaceSearch
+            bind:this={workspaceSearch}
+            {history}
+            {quick}
+            {commands}
+            {commandName}
+            role={sess.role}
+            onpick={(item) =>
+              guard(async () => {
+                if (item.tab) return openSettings(item.tab);
+                reset();
+                if (item.group === "Команда")
+                  return ask(item.label, item.command);
+                screen = "chat";
+                push({ type: "user", text: item.label });
+                if (item.group === "Заказ") await openCase(item.id);
+                else await openRun(item.id);
+              })}
+          />
+        {/key}
+        <Button
+          class={ui.icon + " md:hidden!"}
+          aria-label="Аккаунт"
+          aria-haspopup="dialog"
+          onclick={() => (panel = "account")}
+        >
+          <UserRound />
+        </Button>
+      </header>
+    {/if}
+    <div
+      class="scroll-area min-h-0 flex-1 overflow-y-auto"
+      bind:this={scrollArea}
+      onscroll={trackScroll}
+    >
+      <main
+        class={cx(
+          "mx-auto w-full px-4 pb-8 sm:px-6",
+          screen === "settings" && settingsTab === "scenario"
+            ? "scenario-page settings-page max-w-none"
+            : screen === "settings"
+              ? "settings-page max-w-none"
+              : "max-w-3xl",
+          screen === "home" || screen === "login"
+            ? "pt-6 md:pt-[clamp(48px,8vh,96px)]"
+            : "pt-6",
+        )}
+      >
+        {#if screen === "loading"}
+          {#if error}
+            <div class="grid justify-items-start gap-3">
+              <p role="alert">{error}</p>
+              <Button class={ui.btn} onclick={() => guard(boot)}>
+                Повторить загрузку
+              </Button>
+            </div>
+          {:else}
+            <p role="status" class={ui.hint}>Загружаем кабинет…</p>
+          {/if}
+        {:else if screen === "login"}
+          <section class="sign-in mx-auto grid max-w-lg gap-6" in:fly={enter()}>
+            <h1
+              class="text-4xl leading-tight font-semibold tracking-[-.055em] sm:text-6xl"
+            >
+              Вход в кабинет
+            </h1>
+            {#if personas.length}
+              <p>Выберите магазин и роль для демонстрации.</p>
+              {#each [...new Set(personas.map((p) => p.label))] as label}
+                <section class="persona-group grid gap-2 [&_h2]:font-semibold">
                   <h2>{label}</h2>
-                  {#each personas.filter((p) => p.label === label) as p}<form
-                      method="post"
-                      action="/auth/demo/start"
-                    >
+                  {#each personas.filter((p) => p.label === label) as p}
+                    <form method="post" action="/auth/demo/start">
+                      <input type="hidden" name="csrf_token" value={csrf} />
                       <input
-                        type="hidden"
-                        name="csrf_token"
-                        value={csrf}
-                      /><input
                         type="hidden"
                         name="persona_key"
                         value={p.persona_key}
                       />
                       <Button
                         type="submit"
-                        class="persona-row"
+                        class="persona-row flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-soft [&_svg]:size-4 [&_span]:flex-1 [&_small]:block [&_small]:text-mute"
                         aria-label={"Войти: " + p.label + ", " + roles[p.role]}
                       >
-                        <UserRound size={16} /><span>
+                        <UserRound /><span>
                           {roles[p.role]}<small>{access[p.role]}</small>
-                        </span><ChevronRight size={16} />
+                        </span><ChevronRight />
                       </Button>
-                    </form>{/each}
-                </section>{/each}{/if}
-            {#if !demo || !personas.length}<a href="/auth/login">
+                    </form>
+                  {/each}
+                </section>
+              {/each}
+            {/if}
+            {#if !demo || !personas.length}<a
+                class={ui.primary}
+                href="/auth/login"
+              >
                 Войти через Keycloak
               </a>{/if}
           </section>
-        {:else if screen === "home"}
-          <section class="welcome">
-            <div class="signal" aria-hidden="true">
-              {#each [12, 22, 35, 48, 39, 26, 16] as h}<i
-                  style:height={h + "px"}
-                ></i>{/each}
-            </div>
-            <h1>Что проверим сегодня?</h1>
-            <p class="snapshot">
-              {storeName} <span>·</span>
-              {#if summary}{summary.totals.checked_orders} заказа проверено
-                <span>·</span>
-                {summary.totals.exception_orders} требуют внимания{:else if demo}{sess?.active_tenant ===
-                "beta"
-                  ? "2 заказа · 1 требует внимания"
-                  : "4 заказа · 3 требуют внимания"}{:else}Обзор заказов{/if}
-            </p>
-          </section>
-        {/if}
-        {#if screen === "chat"}<div class="chathead">
-            <Button class="link" onclick={reset}>Кабинет</Button><ChevronRight
-              size={13}
-            />Диалог
-          </div>
-          <h2 class="request-title">{title}</h2>
-          <AgentActivity
-            events={run?.events || []}
-            pending={busy && !item && !intent && !finished}
-          />
-          {#if !item && !intent && run && (run.answer_text || finished) && extra !== "dashboard"}<div
-              in:fade={{ duration: motion.current ? 0 : 130 }}
-              class="answer"
-            >
-              {#if finished}<h3>
-                  {run.run_state === "FAILED"
-                    ? "Разбор прерван"
-                    : run.run_state === "PARTIAL"
-                      ? "Частичный результат"
-                      : "Разбор завершён"}
-                </h3>{/if}
-              <p aria-live="polite">
-                {run.answer_text ||
-                  (run.run_state === "FAILED"
-                    ? "Не удалось завершить проверку."
-                    : `Проверено заказов: ${run.totals.checked_orders}. Требуют внимания: ${run.totals.exception_orders}.`)}
-              </p>
-              {#if finished}
-                {#if run.cases.length}<h4>Заказы для проверки</h4>{/if}
-                {#each run.cases as c}<Button
-                    class="row"
-                    onclick={() => guard(() => openCase(c.case_id))}
-                  >
-                    <b>{c.order_ref}</b><span>
-                      {reason[c.reason_codes[0]] || "Проверить заказ"}
-                    </span><ChevronRight size={15} />
-                  </Button>{/each}
-                {#if run.next_cursor}<Button onclick={() => guard(loadMore)}>
-                    Показать ещё заказы
-                  </Button>{/if}
-                {#if run.run_state === "COMPLETE" && run.totals.checked_orders === 0}<p>
-                    За выбранный период заказов нет.
-                  </p>{/if}
-                {#if run.run_state === "PARTIAL"}<p>
-                    Недоступные источники: {run.source_coverage
-                      .filter((c) => c.status !== "complete")
-                      .map(
-                        (c) =>
-                          ({
-                            orders: "Заказы",
-                            payments: "Платежи",
-                            stock: "Склад",
-                          })[c.source] || c.source,
-                      )
-                      .join(", ")}
-                  </p>{/if}
-                <div class="tools">
-                  <Button onclick={() => guard(dashboard)}>
-                    Открыть сводку
-                  </Button>{#if sess?.role !== "viewer"}<Button
-                      onclick={() => guard(() => saveCmd("personal"))}
-                    >
-                      Сохранить команду
-                    </Button>{#if sess.role === "owner"}<Button
-                        onclick={() => guard(() => saveCmd("shared"))}
-                      >
-                        Сохранить для команды
-                      </Button>{/if}{/if}
-                </div>
-              {/if}
-            </div>{/if}
-          {#if item && !intent}<article
-              class="ui-stack"
-              in:fly={{ y: 5, duration: motion.current ? 0 : 130 }}
-            >
-              <Button
-                class="link"
-                onclick={() => {
-                  if (!run) {
-                    reset();
-                    return;
-                  }
-                  item = null;
-                  intent = null;
-                  extra = "";
-                }}
+        {:else if screen === "settings" && sess?.role === "owner"}
+          <div
+            class:scenario-settings={settingsTab === "scenario"}
+            in:fly={enter()}
+          >
+            {#if thread.length}<Button
+                class={ui.link}
+                onclick={() => (screen = "chat")}
               >
-                ← {run ? "К результатам разбора" : "В кабинет"}
-              </Button>
-              <h3>Заказ {item.order_ref}</h3>
-              <p>
-                {reason[item.reason_codes[0]] ||
-                  flowLabels[item.flow_outcome] ||
-                  "Состояние согласовано"}
-              </p>
-              {#if !supported(item.ui)}<p>
-                  Формат карточки обновился. Ниже доступны факты заказа.
-                </p>{/if}
-              {#each item.facts as f}<div class="fact">
-                  <b>
-                    {{ orders: "Заказы", payments: "Платежи", stock: "Склад" }[
-                      f.source
-                    ] || f.source}
-                  </b>
-                  <span>
-                    {factLabels[f.fact_code] ||
-                      action[f.fact_code] ||
-                      f.fact_code}{#if f.amount_minor != null}<strong>
-                        · {rub(f.amount_minor)}
-                      </strong>{/if}
-                  </span>
-                  <small>
-                    {new Date(f.checked_at).toLocaleTimeString("ru")}
-                  </small>
-                </div>{/each}{#if item.subject?.customer.state === "masked"}<p>
-                  {item.subject.customer.value} · {item.subject.phone.value}
-                </p>{/if}
-              {#if item.refund_requests?.length}
-                {#if item.refund_requests.length > 1}<label>
-                    Запрос на возврат<select
-                      value={selectedRefund}
-                      onchange={(e) =>
-                        guard(() => selectRefund(e.currentTarget.value))}
-                    >
-                      <option value="">
-                        Выберите обращение
-                      </option>{#each item.refund_requests as r}<option
-                          value={r.refund_request_ref}
-                        >
-                          {r.refund_request_ref} · {rub(r.requested_minor)}
-                        </option>{/each}
-                    </select>
-                  </label>{/if}
-                {#if refund}<div class="refund-summary">
-                    <span>
-                      Запрошено <b>{rub(refund.requested_minor)}</b>
-                    </span><span>
-                      Доступно к возврату <b>{rub(refund.available_minor)}</b>
-                    </span><small>Обращение {refund.refund_request_ref}</small>
-                  </div>{/if}
-              {/if}
-              {#if !intent}{#if supported(item.ui) && sess.role !== "viewer" && refund && item.possible_actions.includes("REFUND")}<label>
-                    <input type="checkbox" bind:checked={full} /> Полный возврат
-                  </label><label>
-                    Сумма возврата, ₽<input
-                      type="number"
-                      min="0.01"
-                      step=".01"
-                      disabled={full}
-                      bind:value={amount}
-                    />
-                  </label>{/if}{#each sess.role !== "viewer" && item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<Button
-                    disabled={a === "REFUND" &&
-                      (!refund ||
-                        !(full
-                          ? refund.available_minor > 0
-                          : amount > 0 &&
-                            Math.round(amount * 100) <=
-                              refund.available_minor))}
-                    onclick={() => guard(() => prepare(a))}
-                  >
-                    {action[a]}{a === "REFUND" && refund
-                      ? " · " +
-                        rub(
-                          full
-                            ? refund.available_minor
-                            : Math.round((amount || 0) * 100),
-                        )
-                      : ""}
-                  </Button>{/each}{/if}
-              {#if item.flow_path}<div class="logs">
-                  {item.flow_path.join(" → ")} · {flowLabels[
-                    item.flow_outcome
-                  ] || item.flow_outcome}
-                </div>{/if}{#if run}<Button
-                  class="link"
-                  onclick={() => guard(evidence)}
-                >
-                  История заказа
-                </Button>{/if}{#if item.facts.some((f) => f.object_ref)}<Button
-                  onclick={() => guard(receipt)}
-                >
-                  Проверить чек
-                </Button>{/if}
-            </article>{/if}
-          {#if intent}<article
-              class="ui-stack"
-              in:fade={{ duration: motion.current ? 0 : 130 }}
-              aria-live="polite"
+                ← Вернуться к диалогу
+              </Button>{/if}
+            {#key sess.active_tenant}
+              <StoreSettings
+                tenant={sess.active_tenant}
+                {storeName}
+                bind:tab={settingsTab}
+                {auditOrder}
+                oninspect={(ev) => guard(() => inspect(ev))}
+              />
+            {/key}
+          </div>
+        {:else if screen === "home"}
+          <section class="welcome grid gap-5 bg-paper" in:fly={enter()}>
+            <div class="grid gap-2">
+              <small class="hidden text-sm text-mute md:block">
+                {storeName}
+              </small>
+              <h1
+                class="text-[36px] leading-tight font-semibold tracking-[-.045em] sm:text-5xl"
+              >
+                Диалоги
+              </h1>
+            </div>
+            <section
+              aria-label="Последняя проверка"
+              class="grid gap-3 border-y border-line py-4"
             >
-              {#if intent.ui && !supported(intent.ui)}<p>
-                  Получена новая версия карточки. Доступны проверенные факты.
-                </p>{/if}
-              <h3>
-                {stateLabels[intent.intent_state] || "Состояние операции"}
-              </h3>
-              {#if intent.intent_state === "UNKNOWN" && intent.next_action === "manual_review"}<p
-                  role="status"
-                >
-                  Несколько совпадений. Нужна проверка владельцем по журналу
-                  операций.
-                </p>
-                <Button
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 class="text-base font-semibold">Заказы для проверки</h2>
+                {#if homeRun && history.find((c) => c.id === homeRun.run_id)?.time}
+                  <small class="text-mute">
+                    Проверено в {history.find((c) => c.id === homeRun.run_id)
+                      .time}
+                  </small>
+                {/if}
+              </div>
+              {#each homeRun?.cases || [] as c}
+                <button
+                  class="flex min-h-11 items-center gap-3 border-b border-line py-2 text-left hover:text-accent"
                   onclick={() =>
                     guard(async () => {
-                      await navigator.clipboard.writeText(
-                        location.origin + "/?intent=" + intent.intent_id,
-                      );
-                      extra = "Ссылка скопирована";
+                      reset();
+                      screen = "chat";
+                      push({ type: "user", text: "Заказ " + c.order_ref });
+                      await openCase(c.case_id, homeRun);
                     })}
                 >
-                  Скопировать ссылку на проверку
-                </Button>{/if}
-              {#if intent.intent_state === "UNKNOWN"}<p>
-                  Исполнение не подтверждено.{intent.observed_at
-                    ? " Последняя проверка · " +
-                      new Date(intent.observed_at).toLocaleString("ru")
-                    : ""}
-                </p>{/if}
-              {#if intent.intent_state === "PREPARED" && (intent.expires_at || intent.ui?.primary_action?.expires_at)}<small>
-                  Действительно до {new Date(
-                    intent.expires_at || intent.ui?.primary_action?.expires_at,
-                  ).toLocaleTimeString("ru")}
-                </small>{/if}
-              <p>
-                Заказ {intent.preview?.order_ref || item?.order_ref} · {{
-                  REFUND: "Возврат",
-                  FIX_ORDER: "Исправление статуса",
-                  ISSUE_PAYMENT: "Платёжная ссылка",
-                  ISSUE_INVOICE: "Счёт",
-                  SEND_MESSAGE: "Отправка сообщения",
-                }[intent.preview?.type || intent.type] || "Операция"}
-                {intent.preview?.amount_minor
-                  ? rub(intent.preview.amount_minor)
-                  : ""}
-              </p>
-              {#if intent.intent_state === "SUCCEEDED" && intent.preview?.type === "REFUND" && item?.refund_requests?.length}<p>
-                  Остаток к возврату · {rub(
-                    item.refund_requests[0].available_minor,
-                  )}
-                </p>{/if}
-              {#if intent.type === "REFUND" || intent.preview?.type === "REFUND"}<p>
-                  {intent.refund_request_ref
-                    ? "Обращение " + intent.refund_request_ref + " · "
-                    : ""}{intent.eligible_role === "owner"
-                    ? "Согласует владелец"
-                    : "Возврат покупателю"}
-                </p>{/if}
-              {#if intent.intent_state === "PREPARED" && intent.preview?.type === "SEND_MESSAGE"}
-                <div class="refund-summary">
-                  <strong>Сообщение покупателю</strong><span>
-                    {intent.preview.channel || "Канал магазина"}
-                  </span>
-                  <p>
-                    {intent.preview.safe_text ||
-                      "Платёжная ссылка для вашего заказа готова."}
-                  </p>
-                </div>{/if}
-              {#if intent.provider_state === "pending" && ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type)}<p>
-                  Ссылка готова. Оплата ожидается.
-                </p>{/if}{#if intent.delivery_state}<p>
-                  Доставка · {{
-                    DELIVERED: "доставлено",
-                    PENDING: "ожидается",
-                    FAILED: "не удалось доставить",
-                  }[intent.delivery_state] || intent.delivery_state}
-                </p>{/if}{#if intent.intent_state === "PREPARED"}{#if approver(intent)}<Button
-                    class="dark"
-                    disabled={busy}
-                    onclick={() => guard(() => decide("approve"))}
-                  >
-                    {intent.ui?.primary_action?.label ||
-                      approveLabel[intent.preview?.type || intent.type] ||
-                      "Подтвердить операцию"}
-                  </Button>{:else if sess.role === "viewer"}<p>
-                    Операция ожидает подтверждения сотрудником с правом
-                    согласования.
-                  </p>{:else}<p>Требуется владелец магазина</p>
-                  <Button
-                    onclick={() =>
-                      guard(async () => {
-                        await navigator.clipboard.writeText(
-                          location.origin + "/?intent=" + intent.intent_id,
-                        );
-                        extra = "Ссылка скопирована";
-                      })}
-                  >
-                    Скопировать ссылку владельцу{intent.preview?.order_ref
-                      ? " · " + intent.preview.order_ref
-                      : ""}
-                  </Button>{/if}{#if sess?.role !== "viewer"}<Button
-                    onclick={() => guard(() => decide("reject"))}
-                  >
-                    Отклонить
-                  </Button>{/if}
-              {:else if sess.role !== "viewer" && (intent.intent_state === "UNKNOWN" || intent.intent_state === "SUBMITTED")}<Button
-                  disabled={busy}
-                  onclick={() => guard(() => decide("reconcile"))}
-                >
-                  Сверить исход
-                </Button>
-              {:else if intent.intent_state === "SUCCEEDED" && item}<Button
-                  onclick={() => guard(receipt)}
-                >
-                  Проверить чек
-                </Button>{#if ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type) && sess.role !== "viewer"}<Button
-                    onclick={() => guard(() => prepare("SEND_MESSAGE"))}
-                  >
-                    Подготовить отправку ссылки
-                  </Button>{/if}{/if}
-              {#if run}<Button
-                  class="link"
-                  onclick={() => {
-                    item = null;
-                    intent = null;
-                    extra = "";
-                    replaceState("/?run=" + encodeURIComponent(run.run_id), {});
-                  }}
-                >
-                  Вернуться к заказам
-                </Button>{/if}
-            </article>{/if}
-          {#if intent && item && run}<Button
-              class="link"
-              onclick={() => guard(evidence)}
-            >
-              История заказа
-            </Button>{/if}
-          {#if item}
-            {#if auditEvidence}<section class="audit-history">
-                <h4>История на момент разбора</h4>
-                {#each auditEvidence.items as ev}<p>
-                    {stateLabels[ev.kind] || ev.kind} · {roles[ev.actor_role] ||
-                      "Система"}<small>
-                      {new Date(ev.observed_at).toLocaleString(
-                        "ru",
-                      )}{ev.refund_request_ref
-                        ? " · " + ev.refund_request_ref
-                        : ""}
-                    </small>
-                  </p>{:else}<p>В этом снимке событий нет</p>{/each}
-                {#if auditEvidence.has_older_authorized_events}<small>
-                    Показаны последние {auditEvidence.limit} событий.
-                  </small>{/if}
-              </section>{/if}{/if}
-          {#if extra === "dashboard" && summary}<Dashboard
-              value={summary}
-              reasons={reason}
-              onsave={(segment) => guard(() => saveCmd("personal", segment))}
-              {run}
-              role={sess.role}
-              oncase={(id) => guard(() => openCase(id))}
-              onchange={dashboard}
-            />{:else if extra}<p role="status">{extra}</p>{/if}{#if notice}<p
-              role="status"
-            >
-              {notice}
-            </p>{/if}{/if}
-        {#if screen === "home"}<div class="suggest">
-            {#each [[Layers, "Разобрать заказы"], [Activity, "Сводка магазина"], [RotateCcw, "Проверить возвраты"]] as opt}{@const OptIcon =
-                opt[0]}<Button onclick={() => guard(() => ask(opt[1]))}>
-                <OptIcon size={14} />{opt[1]}
-              </Button>{/each}
-          </div>
-          <section class="recent">
-            <div class="sectionhead">
-              <h3>Последние диалоги</h3>
-              <Button class="link" onclick={() => (panel = "history")}>
-                Все <ArrowUpRight size={13} />
+                  <b>{c.order_ref}</b><span class="flex-1">
+                    {c.reason_codes
+                      .map((code) => reasons[code] || "Проверить заказ")
+                      .join(" · ")}
+                  </span><ChevronRight class="size-4" />
+                </button>
+              {:else}
+                <p class="text-mute">
+                  {homeRun?.run_state === "COMPLETE"
+                    ? "При последней проверке проблемных заказов не найдено."
+                    : homeRun
+                      ? "Проверка ещё не дала полного результата."
+                      : "Запустите первый разбор заказов магазина."}
+                </p>
+              {/each}
+              <Button
+                class={ui.btn + " justify-self-start"}
+                onclick={() => guard(() => ask(quick[0].text))}
+              >
+                {quick[0].text}<ChevronRight />
               </Button>
+            </section>
+          </section>
+          <section class="mt-7 grid gap-2" aria-label="Быстрые запросы">
+            <h2 class="text-sm font-medium text-mute">Быстрые запросы</h2>
+            <div class="flex flex-wrap gap-2">
+              {#each quick.slice(1) as q}
+                {@const Icon = q.icon}
+                <Button class={ui.btn} onclick={() => guard(() => ask(q.text))}>
+                  <Icon />{q.text}
+                </Button>
+              {/each}
+              {#each commands as c (c.command_id)}
+                <Button
+                  class={ui.btn}
+                  onclick={() => guard(() => ask(commandName(c), c.command_id))}
+                >
+                  <Bookmark />{commandName(c)}{#if commandHint(c)}
+                    · {commandHint(c)}{/if}
+                </Button>
+              {/each}
             </div>
-            {#each history.slice(0, 3) as chat}<Button
-                class="row"
-                onclick={() => guard(() => openRun(chat.id, chat.name))}
+          </section>
+          {#if error}<p
+              role="alert"
+              class="error mt-3 text-danger"
+              in:fade={{ duration: ms(120) }}
+            >
+              {error}
+            </p>{/if}
+        {:else if screen === "chat"}
+          <div use:followThread class="thread grid min-w-0 gap-6">
+            {#each thread as e (e.key)}
+              <div
+                class="entry grid min-w-0 scroll-mt-6 gap-4"
+                data-entry={e.key}
+                data-type={e.type}
+                in:fly={enter()}
               >
-                <MessageSquare size={17} /><strong>{chat.name}</strong><small>
-                  {chat.time}
-                </small><ChevronRight size={14} />
-              </Button>{:else}<p class="empty">
-                <MessageSquare size={17} /> Здесь появятся ваши разборы заказов
-              </p>{/each}{#each commands as c}<Button
-                onclick={() =>
-                  guard(() => ask("Ежедневный разбор", c.command_id))}
-              >
-                Ежедневный разбор
-              </Button>{/each}
-          </section>{/if}
-        {#if error}<p role="alert" class="error">{error}</p>{/if}
+                {#if e.type === "user"}
+                  <p
+                    class="bubble ml-auto w-fit min-w-0 max-w-[90%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-sm bg-soft px-4 py-3 text-base"
+                  >
+                    {e.text}
+                  </p>
+                {:else if e.type === "run"}
+                  {#if e.run?.workflow}<p class="text-sm font-medium">
+                      Сценарий · {e.run.workflow.name}
+                      <small class="text-mute">
+                        v{e.run.workflow.revision}
+                      </small>
+                    </p>{/if}
+                  <AgentActivity
+                    events={e.run?.events || []}
+                    pending={e.busy && !e.run}
+                  />
+                  {#if e.run}
+                    <RunAnswer
+                      run={e.run}
+                      role={sess?.role}
+                      live={e === runE}
+                      oncase={(id) => guard(() => openCase(id, e.run))}
+                      ondashboard={() => guard(dashboard)}
+                      onsave={(scope) => guard(() => saveCmd(scope))}
+                      onmore={() => guard(() => loadMore(e))}
+                    />
+                  {/if}
+                {:else if e.type === "case"}
+                  <CaseCard
+                    item={e.item}
+                    role={sess?.role}
+                    receipt={e.receipt}
+                    hasRun={!!e.sourceRun}
+                    compact={e !== caseE}
+                    live={e === caseE &&
+                      !(
+                        at(intentE) > at(e) &&
+                        !terminal(intentE.intent.intent_state)
+                      )}
+                    onprepare={(type, payload) =>
+                      guard(() => prepare(type, payload))}
+                    onopenintent={(id) =>
+                      guard(async () => {
+                        const intent = await api("/v1/intents/" + id);
+                        push({
+                          type: "intent",
+                          intent,
+                          caseEntry: e,
+                          receipt: null,
+                        });
+                        replaceState("/?intent=" + id, {});
+                      })}
+                    onhistory={() => evidence(e)}
+                  />
+                {:else if e.type === "intent"}
+                  <OperationCard
+                    intent={e.intent}
+                    orderRef={e.caseEntry?.item.order_ref}
+                    role={sess?.role}
+                    live={e === intentE && at(e) > at(caseE)}
+                    {busy}
+                    receipt={e.receipt}
+                    remaining={e.caseEntry?.item.refund_requests?.find(
+                      (r) =>
+                        r.refund_request_ref === e.intent.refund_request_ref,
+                    )?.available_minor ??
+                      e.caseEntry?.item.refund_requests?.[0]?.available_minor}
+                    onapprove={() => guard(() => decide(e, "approve"))}
+                    onreject={() => guard(() => decide(e, "reject"))}
+                    onreconcile={() => guard(() => decide(e, "reconcile"))}
+                    oncopy={(kind) => guard(() => copyLink(e, kind))}
+                    onsendlink={() => guard(() => prepare("SEND_MESSAGE"))}
+                  />
+                {:else if e.type === "dashboard"}
+                  <Dashboard
+                    value={e.summary}
+                    run={e.run}
+                    role={sess?.role}
+                    oncase={(id) => guard(() => openCase(id, e.run))}
+                    onchange={() => refreshDashboard(e)}
+                    onsave={(segment) =>
+                      guard(() => saveCmd("personal", segment))}
+                  />
+                {:else if e.type === "audit"}
+                  <article class={ui.card} aria-label="Журнал действий">
+                    <h3>
+                      Кто подтверждал{e.order
+                        ? " операции по " + e.order
+                        : " операции"}
+                    </h3>
+                    <ol
+                      class="audit-inline grid gap-3 [&_small]:block [&_small]:text-mute"
+                    >
+                      {#each e.events as ev}
+                        <li>
+                          <span>
+                            {{
+                              SUCCEEDED: "Выполнено",
+                              APPROVED: "Подтвердил",
+                              REJECTED: "Отклонил",
+                            }[ev.event_code] || ev.event_code} · {roles[
+                              ev.actor_role
+                            ] || "Система"}
+                            <small>{dateTime(ev.occurred_at)}</small>
+                          </span>
+                          {#if ev.intent_id}<Button
+                              class={ui.ghost}
+                              onclick={() => guard(() => inspect(ev))}
+                            >
+                              Открыть операцию
+                            </Button>{/if}
+                        </li>
+                      {:else}<li class="hint text-sm text-mute">
+                          Записей пока нет.
+                        </li>{/each}
+                    </ol>
+                    <Button
+                      class={ui.link}
+                      onclick={() => openSettings("audit", e.order)}
+                    >
+                      Открыть весь журнал
+                    </Button>
+                  </article>
+                {:else if e.type === "note"}
+                  <div
+                    class="note grid gap-3"
+                    data-tone={e.tone}
+                    role={e.tone === "error" ? "alert" : "status"}
+                  >
+                    <p>{e.text}</p>
+                    {#if e.chips}<div class={ui.actions}>
+                        {#each e.chips as chip}<Button
+                            class={ui.chip}
+                            onclick={() => guard(() => ask(chip))}
+                          >
+                            {chip}
+                          </Button>{/each}
+                      </div>{/if}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
       </main>
     </div>
-    {#if screen !== "login"}<form
-        class="composer"
+    {#if screen === "chat" && !following}<div
+        class="relative z-10 flex justify-center"
+      >
+        <Button
+          class={ui.btn + " absolute bottom-2 shadow-sm"}
+          onclick={scrollToLatest}
+        >
+          К последнему сообщению
+        </Button>
+      </div>{/if}
+    {#if screen === "home" || screen === "chat"}
+      <form
+        class="composer mx-auto mb-[max(12px,env(safe-area-inset-bottom))] flex w-[calc(100%-2rem)] max-w-[720px] items-end gap-3 rounded-2xl border border-line bg-card p-3 shadow-sm focus-within:ring-4 focus-within:ring-accent-soft sm:mb-5"
         onsubmit={(e) => {
           e.preventDefault();
           guard(() => ask());
         }}
       >
         <textarea
+          class="min-h-10 max-h-36 min-w-0 flex-1 field-sizing-content resize-none overflow-y-auto bg-transparent px-1 py-2 text-base leading-6 outline-none"
           rows="1"
           aria-label="Сообщение"
-          placeholder="Спросите о заказах, оплатах и возвратах…"
+          placeholder={screen === "chat"
+            ? "Сообщение о заказе…"
+            : "Спросите о заказах…"}
           bind:value={input}
           onkeydown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -1064,23 +1161,44 @@
               guard(() => ask());
             }
           }}></textarea>
-
         <Button
           type="submit"
-          class="send"
+          class="send grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-white disabled:bg-soft disabled:text-mute [&_svg]:size-4"
           aria-label="Отправить"
           disabled={!input.trim() || busy}
         >
-          <ArrowUp size={19} />
+          <ArrowUp />
         </Button>
       </form>
     {/if}
   </div>
 </div>
+
+<ToastRegion
+  side="bottom"
+  align="center"
+  class="toasts pointer-events-none fixed inset-x-4 bottom-24 z-40 mx-auto grid max-w-sm gap-2"
+>
+  <Toast
+    class="toast flex items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 shadow-md transition duration-150 data-starting-style:translate-y-2 data-starting-style:opacity-0 data-ending-style:opacity-0 [&_svg]:size-4 [&_svg]:text-ok"
+  >
+    <Check aria-hidden="true" />
+    <div>
+      <ToastTitle />
+      <ToastDescription />
+    </div>
+  </Toast>
+</ToastRegion>
+
 {#if panel}<dialog
     bind:this={dialog}
-    class:compact-sheet={panel === "account" || panel === "stores"}
-    class:wide-rail={expanded}
+    class={cx(
+      "fixed m-0 overflow-y-auto bg-card text-ink shadow-lg",
+      cx(
+        "inset-auto bottom-0 left-0 max-h-[85dvh] w-full max-w-full rounded-t-2xl border border-line md:bottom-3 md:w-80 md:rounded-2xl",
+        expanded ? "md:left-[232px]" : "md:left-[72px]",
+      ),
+    )}
     aria-labelledby="panel-heading"
     onclick={(event) => {
       if (event.target === dialog) {
@@ -1099,164 +1217,153 @@
       closePanel();
     }}
   >
-    {#key panel}<aside in:fly={{ y: 6, duration: motion.current ? 0 : 150 }}>
-        <div class="sectionhead">
+    {#key panel}<aside
+        class="grid gap-4 p-4 sm:p-5 [&_select]:min-h-10"
+        in:fly={{ y: 6, duration: ms(150) }}
+      >
+        <div
+          class="sectionhead flex min-h-10 items-center justify-between gap-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:font-semibold"
+        >
           <h2 id="panel-heading">
-            {panel === "history"
-              ? "Диалоги"
-              : panel === "admin"
-                ? "Настройки магазина"
-                : panel === "stores"
-                  ? "Сменить магазин"
-                  : "Аккаунт"}
+            {{
+              menu: "Меню",
+              stores: "Сменить магазин",
+              demo: "Условия демо",
+              account: "Аккаунт",
+            }[panel]}
           </h2>
-          <Button class="icon" aria-label="Закрыть" onclick={closePanel}>
-            <X size={18} />
+          <Button class={ui.icon} aria-label="Закрыть" onclick={closePanel}>
+            <X />
           </Button>
         </div>
-        {#if panel === "history"}<Button onclick={reset}>
-            <SquarePen size={15} /> Новый диалог
-          </Button><label>
-            Поиск<input bind:value={filter} placeholder="Название диалога" />
-          </label>{#each history.filter((c) => c.name
-              .toLowerCase()
-              .includes(filter.toLowerCase())) as c}<Button
-              class="row"
-              onclick={() => guard(() => openRun(c.id, c.name))}
-            >
-              {c.name}
-            </Button>{:else}<p>Диалогов нет</p>{/each}
-        {:else if panel === "admin" && sess?.role === "owner"}<Admin
-            {auditOrder}
-            tenant={sess.active_tenant}
-            oninspect={(event) =>
-              guard(async () => {
-                reset();
-                if (event.intent_id) {
-                  replaceState(
-                    "/?intent=" + encodeURIComponent(event.intent_id),
-                    {},
-                  );
-                  await boot();
-                } else {
-                  screen = "chat";
-                  title = "История заказа";
-                  await openCase(event.case_id);
-                }
-              })}
-          />
+        {#if panel === "menu"}
+          <nav class="grid" aria-label="Навигация кабинета">
+            {@render mainLinks(true)}
+            {@render recentChats(true)}
+            {@render storeLinks(true)}
+          </nav>
         {:else if panel === "stores" && sess}
-          <div class="store-options">
+          <div class="store-options grid gap-1">
             {#each sess.memberships as m}
-              {#if m.tenant_ref === sess.active_tenant}<div
-                  class="menu-row selected-store"
+              {#if m.tenant_ref === sess.active_tenant}
+                <div
+                  class="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-soft [&_svg]:size-4 [&_span]:flex-1 [&_small]:block [&_small]:text-mute bg-soft"
                 >
-                  <Store size={16} /><span>
+                  <Store /><span>
                     {m.label}<small>Текущий магазин</small>
-                  </span><Check size={16} />
+                  </span><Check />
                 </div>
-              {:else}<Button
-                  class="menu-row"
+              {:else}
+                <Button
+                  class="menu-row flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-soft [&_svg]:size-4 [&_span]:flex-1 [&_small]:block [&_small]:text-mute"
                   onclick={() => guard(() => switchStore(m.tenant_ref))}
                 >
-                  <Store size={16} /><span>
+                  <Store /><span>
                     {m.label}<small>{roles[m.role]}</small>
-                  </span><ChevronRight size={16} />
-                </Button>{/if}
+                  </span><ChevronRight />
+                </Button>
+              {/if}
             {/each}
           </div>
+        {:else if panel === "demo"}
+          <p class="hint text-sm text-mute">
+            Переключатели меняют ответы демо-сервера для показа сбоев.
+          </p>
+          <label class="check flex min-h-10 items-center gap-3">
+            <input
+              type="checkbox"
+              checked={conditions.partial}
+              onchange={(e) =>
+                guard(() => setCondition({ partial: e.currentTarget.checked }))}
+            />Склад недоступен
+          </label>
+          <label class="check flex min-h-10 items-center gap-3">
+            <input
+              type="checkbox"
+              checked={conditions.unknown}
+              onchange={(e) =>
+                guard(() => setCondition({ unknown: e.currentTarget.checked }))}
+            />Потерян ответ исполнителя
+          </label>
+          <label class="check flex min-h-10 items-center gap-3">
+            <input
+              type="checkbox"
+              checked={conditions.ambiguous}
+              onchange={(e) =>
+                guard(() =>
+                  setCondition({ ambiguous: e.currentTarget.checked }),
+                )}
+            />Несколько совпадений при сверке
+          </label>
+          <label class={ui.label}>
+            Состояние чека<select
+              class={ui.input}
+              value={conditions.receiptState}
+              onchange={(e) =>
+                guard(() =>
+                  setCondition({ receiptState: e.currentTarget.value }),
+                )}
+            >
+              {#each [["available", "Доступен"], ["empty", "Пусто"], ["stale", "Устарел"], ["unavailable", "Недоступен"]] as v}
+                <option value={v[0]}>{v[1]}</option>
+              {/each}
+            </select>
+          </label>
+          {#if sess?.role === "owner" && sess.active_tenant === "beta"}
+            <Button
+              class={ui.btn}
+              onclick={() =>
+                guard(async () => {
+                  await api("/v1/mock/refund-request", {});
+                  await closePanel();
+                  reset();
+                  await ask("Проверить возвраты");
+                })}
+            >
+              Зарегистрировать второй запрос B31
+            </Button>
+          {/if}
         {:else if sess}
-          <div class="identity">
-            <b class="profile-avatar"><UserRound size={18} /></b>
-            <div>
-              <strong>{roles[sess.role]}</strong><small>{storeName}</small>
+          <div class="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-3">
+            <span
+              class="grid size-10 place-items-center rounded-full bg-soft text-mute"
+            >
+              <UserRound class="size-[18px]" />
+            </span>
+            <div class="min-w-0">
+              <strong class="block truncate text-sm font-semibold">
+                {storeName}
+              </strong><span class="block text-xs leading-4 text-mute">
+                {roles[sess.role]}
+              </span>
             </div>
           </div>
-          <p class="role-scope">{access[sess.role]}</p>
-          <label class="appearance-field">
-            Тема<select bind:value={theme} onchange={applyTheme}>
+          <label
+            class="flex min-h-11 items-center justify-between gap-3 border-y border-line py-2 text-[13px]"
+          >
+            Тема оформления
+            <select
+              class="min-h-9 rounded-md border border-line bg-card px-2 text-[13px]"
+              value={theme}
+              onchange={(e) => {
+                theme = e.currentTarget.value;
+                applyTheme();
+              }}
+            >
               <option value="system">Системная</option><option value="light">
                 Светлая
               </option><option value="dark">Тёмная</option>
             </select>
-          </label>{#if sess.role === "owner"}<Button
-              onclick={() => {
-                auditOrder = "";
-                panel = "admin";
-              }}
+          </label>
+          <form action="/auth/logout" method="post">
+            <input type="hidden" name="csrf_token" value={sess.csrf_token} />
+            <Button
+              class="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-soft [&_svg]:size-4"
+              type="submit"
             >
-              <SlidersHorizontal size={16} /> Настройки магазина
-            </Button>{/if}{#if demo}<details>
-              <summary>
-                Условия демо
-              </summary>{#if sess.role === "owner" && sess.active_tenant === "beta"}<Button
-                  onclick={() =>
-                    guard(async () => {
-                      await api("/v1/mock/refund-request", {});
-                      reset();
-                      await ask("Проверить возвраты");
-                    })}
-                >
-                  Зарегистрировать второй запрос B31
-                </Button>{/if}<label>
-                <input
-                  type="checkbox"
-                  bind:checked={partial}
-                  onchange={() =>
-                    guard(() =>
-                      api("/v1/mock/conditions", { partial, unknown }),
-                    )}
-                />Склад недоступен
-              </label><label>
-                <input
-                  type="checkbox"
-                  bind:checked={unknown}
-                  onchange={() =>
-                    guard(() =>
-                      api("/v1/mock/conditions", { partial, unknown }),
-                    )}
-                />Потерян ответ исполнителя
-              </label><label>
-                <input
-                  type="checkbox"
-                  bind:checked={ambiguous}
-                  onchange={() =>
-                    guard(() =>
-                      api("/v1/mock/conditions", {
-                        partial,
-                        unknown,
-                        ambiguous,
-                      }),
-                    )}
-                />Несколько совпадений при сверке
-              </label><label>
-                Состояние чека<select
-                  bind:value={receiptState}
-                  onchange={() =>
-                    guard(() =>
-                      api("/v1/mock/conditions", {
-                        partial,
-                        unknown,
-                        receiptState,
-                      }),
-                    )}
-                >
-                  {#each [["available", "Доступен"], ["empty", "Пусто"], ["stale", "Устарел"], ["unavailable", "Недоступен"]] as v}<option
-                      value={v[0]}
-                    >
-                      {v[1]}
-                    </option>{/each}
-                </select>
-              </label>
-            </details>{/if}
-          <form class="switch-account" action="/auth/logout" method="post">
-            <input
-              type="hidden"
-              name="csrf_token"
-              value={sess.csrf_token}
-            /><Button type="submit">
-              <LogOut size={15} /> Сменить аккаунт
+              <LogOut /> Выйти из аккаунта
             </Button>
-          </form>{/if}{#if error}<p role="alert">{error}</p>{/if}
+          </form>
+        {/if}
       </aside>{/key}
   </dialog>{/if}
