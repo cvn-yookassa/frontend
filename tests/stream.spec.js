@@ -6,7 +6,8 @@ test("Ответ приходит частями, отменённый разб�
   await page.goto("/");
   const response = page.waitForResponse(
     (r) =>
-      /\/v1\/runs\/[^/?]+$/.test(r.url()) && r.request().method() === "GET",
+      /\/v1\/runs\/[^/?]+(?:\?.*)?$/.test(r.url()) &&
+      r.request().method() === "GET",
   );
   await page
     .getByRole("button", { name: "Разобрать заказы", exact: true })
@@ -14,7 +15,11 @@ test("Ответ приходит частями, отменённый разб�
   expect((await response).headers()["content-type"]).toContain(
     "application/x-ndjson",
   );
-  await page.waitForFunction(() => /^Проверено заказов: \d+\.$/.test(document.querySelector(".answer p")?.textContent.trim() || ""));
+  await page.waitForFunction(() =>
+    /^Проверено заказов: \d+\.$/.test(
+      document.querySelector(".answer p")?.textContent.trim() || "",
+    ),
+  );
   await page.getByRole("button", { name: "Новый диалог" }).click();
   await expect(
     page.getByRole("heading", { name: "Что проверим сегодня?" }),
@@ -28,7 +33,7 @@ test("Бэкенд с JSON отдаёт события через обычный
   page,
 }) => {
   let reads = 0;
-  await page.route(/\/v1\/runs\/[^/?]+$/, async (route) => {
+  await page.route(/\/v1\/runs\/[^/?]+(?:\?.*)?$/, async (route) => {
     reads++;
     const response = await route.fetch({
       headers: { ...route.request().headers(), accept: "application/json" },

@@ -61,6 +61,26 @@ test("Смена аккаунта через форму и права наблю
   await expect(
     page.getByRole("button", { name: "Подготовить возврат" }),
   ).toHaveCount(0);
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const spacing = await page.locator("main article").evaluate((card) => {
+      const children = [...card.children].filter(
+        (el) => el.getBoundingClientRect().height > 0,
+      );
+      return {
+        gaps: children
+          .slice(1)
+          .map(
+            (el, i) =>
+              el.getBoundingClientRect().top -
+              children[i].getBoundingClientRect().bottom,
+          ),
+        fits: card.scrollWidth <= card.clientWidth,
+      };
+    });
+    expect(spacing.gaps.every((x) => x >= 15)).toBe(true);
+    expect(spacing.fits).toBe(true);
+  }
   await page.getByRole("button", { name: "Проверить чек" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Чек" }),

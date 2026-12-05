@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from "svelte";
   import { Button } from "@ui-sdk/svelte/button";
   import { request } from "./api";
   let { value, run, role, oncase, onchange, onsave, reasons } = $props();
@@ -6,6 +7,13 @@
     manual = $state(400),
     assisted = $state(100),
     msg = $state("");
+  let stale = $state(false);
+  onMount(() => {
+    const saved = value.spec?.widgets?.find(
+      (w) => w.kind === "comparison",
+    )?.view_kind;
+    if (run.cases.some((c) => c.reason_codes.includes(saved))) segment = saved;
+  });
   async function save(kind) {
     try {
       if (kind === "pair") {
@@ -40,7 +48,10 @@
       await onchange();
       msg = "Сохранено";
     } catch (e) {
-      msg = e.message;
+      stale = e.status === 412;
+      msg = stale
+        ? "Сводка уже изменена. Обновите версию и повторите сохранение."
+        : e.message;
     }
   }
 </script>
@@ -57,6 +68,11 @@
         .active_seconds} с · {value.comparison.delta_seconds} с ({value
         .comparison.reduction_pct}%) · пар: {value.comparison.pair_count}
     </p>{:else}<p>Сравнение пока недоступно</p>{/if}
+  {#if value.comparison?.manual?.human_steps != null && value.comparison?.assisted?.human_steps != null}
+    <p>
+      Шаги сотрудника · {value.comparison.manual.human_steps} вручную · {value
+        .comparison.assisted.human_steps} с помощником
+    </p>{/if}
   <label>
     Причина<select bind:value={segment}>
       <option value="all">
@@ -81,8 +97,16 @@
         С помощником, с<input type="number" min="1" bind:value={assisted} />
       </label><Button onclick={() => save("pair")}>Сохранить пару</Button>
     </details>{/if}
-  {#if role !== "viewer"}<Button onclick={onsave}>
+  {#if role !== "viewer"}<Button onclick={() => onsave(segment)}>
       Сохранить команду
+    </Button>{/if}
+  {#if stale}<Button
+      onclick={async () => {
+        await onchange();
+        stale = false;
+      }}
+    >
+      Обновить версию сводки
     </Button>{/if}
   {#if msg}<p role="status">{msg}</p>{/if}
 </article>

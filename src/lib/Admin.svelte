@@ -3,7 +3,14 @@
   import { request, demo } from "./api";
   import Graph from "./Graph.svelte";
   import { onMount } from "svelte";
-  let { tenant, oninspect } = $props();
+  let { tenant, oninspect, auditOrder = "" } = $props();
+  let orderFilter = $state("");
+  onMount(() => {
+    orderFilter = auditOrder;
+  });
+  let stale = $state(false),
+    activeModel = $state(""),
+    bindingName = $state("");
   let advanced = $state(false);
   let tab = $state("Журнал"),
     msg = $state(""),
@@ -37,7 +44,23 @@
       binding = p.binding_version;
       provider = p.profiles.at(-1);
       checked = provider?.status === "READY";
+      activeModel =
+        p.profiles.find(
+          (profile) =>
+            profile.provider_id === p.active_revision?.provider_id &&
+            profile.revision === p.active_revision?.revision,
+        )?.model_id || "";
+      if (provider) {
+        model = provider.model_id;
+        endpoint =
+          p.endpoints?.find((ep) => ep.endpoint_ref === provider.endpoint_ref)
+            ?.base_url || endpoint;
+      }
+      stale = false;
       skill = s[0];
+      bindingName =
+        skill?.bindings?.warehouse_api?.name ||
+        "ORDERRESCUE_" + tenant.toUpperCase() + "_WAREHOUSE_API_KEY";
       depth = v.depth;
       policy = v.version;
       profile = f.profile;
@@ -124,8 +147,7 @@
             bindings: {
               warehouse_api: {
                 source: "env",
-                name:
-                  "ORDERRESCUE_" + tenant.toUpperCase() + "_WAREHOUSE_API_KEY",
+                name: bindingName,
               },
             },
           },
@@ -159,6 +181,7 @@
             { method: "PUT", headers: ver(policy) },
           )
         ).version;
+      if (a === "activate") activeModel = provider.model_id;
       msg = {
         profile: "Правила магазина сохранены",
         provider: "Черновик модели сохранён",
@@ -170,7 +193,10 @@
         policy: "Глубина истории сохранена",
       }[a];
     } catch (e) {
-      msg = e.message;
+      stale = e.status === 412;
+      msg = stale
+        ? "Настройки изменились. Введённые значения сохранены в форме."
+        : e.message;
     }
   }
 </script>
@@ -222,6 +248,7 @@
         Сохранить правила магазина
       </Button>
     {:else if tab === "Модель"}<h3>ИИ-провайдер</h3>
+      <p>Активная модель · {activeModel || "не выбрана"}</p>
       <label>Адрес сервиса<input bind:value={endpoint} /></label><label>
         Модель<input bind:value={model} />
       </label><label>
@@ -233,7 +260,10 @@
         />
       </label>
       <div class="action-group">
-        <Button onclick={() => act("provider")}>
+        <Button
+          disabled={!model.trim() || !credential.trim() || !endpoint.trim()}
+          onclick={() => act("provider")}
+        >
           Сохранить черновик
         </Button><Button disabled={!provider} onclick={() => act("check")}>
           Проверить
@@ -243,12 +273,20 @@
       </div>
     {:else if tab === "Склад"}<h3>Внешний склад</h3>
       <code>warehouse-availability@1.0.0</code>
+      <label>
+        Имя переменной с ключом склада<input
+          bind:value={bindingName}
+          onchange={() => (ticket = null)}
+        />
+      </label>
       <p>{skill?.active_revision ? "Подключён" : "Отключён"}</p>
       <div class="action-group">
-        <Button onclick={() => act("skill")}>Проверить привязку</Button><Button
-          disabled={!ticket}
-          onclick={() => act("enable")}
+        <Button
+          disabled={!/^[A-Z_][A-Z0-9_]*$/.test(bindingName)}
+          onclick={() => act("skill")}
         >
+          Проверить привязку
+        </Button><Button disabled={!ticket} onclick={() => act("enable")}>
           Включить
         </Button><Button
           disabled={!skill?.active_revision}
@@ -271,7 +309,19 @@
           Сохранить глубину истории
         </Button>
       </details>
-      {#each [...events].reverse() as ev}<div class="audit-event">
+      <label>
+        Найти заказ в журнале<input
+          placeholder="Например, B31"
+          bind:value={orderFilter}
+        />
+      </label>
+      {#each [...events]
+        .reverse()
+        .filter((e) => !orderFilter.trim() || e.case_id
+              ?.toLowerCase()
+              .includes(orderFilter.trim().toLowerCase())) as ev}<div
+          class="audit-event"
+        >
           <p>
             {new Date(ev.occurred_at).toLocaleString("ru")} · {{
               SUCCEEDED: "Операция выполнена",
@@ -288,5 +338,6 @@
             </Button>{/if}
         </div>{:else}<p>Записей пока нет.</p>{/each}{/if}
   </section>
+  {#if stale}<Button onclick={load}>Загрузить настройки магазина</Button>{/if}
   {#if msg}<p class="action-feedback" role="status">{msg}</p>{/if}
 </div>

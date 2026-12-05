@@ -1,17 +1,50 @@
 # OrderRescue frontend
 
-Run `npm ci` and `npm run dev`. The demo opens as an Alpha manager. Use the account menu to switch stores, roles, themes or simulated failures. Owners can edit the graph, model and warehouse settings.
+Рабочее место сотрудника магазина на SvelteKit. В одном диалоге можно разобрать заказы, увидеть вызовы инструментов, проверить факты и согласовать операцию. Демо работает с двумя магазинами и тремя ролями.
 
-The mock uses Vite HTTP middleware in development and preview. State is kept in the process and isolated by merchant. Restart for fresh orders. Provider checks, payments and delivery are simulated. The source OpenAPI and example payloads are in src/lib.
+## Запуск
 
-For the BFF set VITE_API_MODE=live before building. VITE_BFF_ORIGIN enables development proxying. Route /auth, /idp and /v1 to their services on the deployment origin. Build with npm run build; preview with npm run preview.
+```sh
+npm ci
+npm run dev
+```
 
-Run npm test for browser checks with local Chrome. PLAYWRIGHT_CHANNEL selects another installed Chromium channel.
+Первый вход открывает Alpha Fashion в роли менеджера. В нижней части левой панели кнопка магазина меняет текущий магазин. В **Аккаунт → Сменить аккаунт** можно войти владельцем, менеджером или наблюдателем. Демо-сервер хранит состояние в памяти процесса. Перезапуск возвращает исходные заказы.
 
-scripts/sync.ps1 fetches backend and deploy every two minutes into .sync/{backend,deploy}.git. The single-instance watcher runs until stopped. Read each repository’s log under .sync. Use git --git-dir=.sync/backend.git log --remotes to inspect changes. Credentials come from Git. The sibling working trees remain under their owners’ control.
+## Что попробовать
 
-The interface uses UI SDK primitives, Svelte Flow, Inter from Fontsource and Obel Mono (OFL in static/fonts).
+| Роль | Действия в интерфейсе |
+| --- | --- |
+| Наблюдатель | Войти в Beta, нажать **Разобрать заказы**, открыть B31. Проверить факты, доступный статус чека и историю на момент разбора. |
+| Менеджер Alpha | Открыть A17 для платёжной ссылки или счёта, A18 для исправления статуса, A19 для возврата. Отправка сообщения покупателю требует отдельного подтверждения. |
+| Менеджер Beta | Открыть B31, сверить платёж 6 900 ₽ и обращение на 900 ₽. Подготовить возврат и скопировать ссылку владельцу. |
+| Владелец Beta | Открыть ссылку, подтвердить возврат, проверить остаток 6 000 ₽. В условиях демо зарегистрировать второе обращение и выбрать его в карточке B31. |
+| Владелец магазина | Открыть журнал, найти заказ и перейти к операции. В настройках интеграций проверить склад, изменить граф и испытать его на B31 и B32 перед публикацией. |
 
-### Run updates
+В редакторе графа узлы можно соединять на холсте или выбирать цели переходов в свойствах. Для проверки складской ветки добавьте чтение наличия и условие «Наличие на складе» на пути заказа без запроса возврата. У отрицательного выхода выберите ответ «Ручная проверка». После подключения склада и публикации новый разбор Beta покажет B32.
 
-GET /v1/runs/{id} accepts application/x-ndjson or application/json. The demo writes one complete Run snapshot per newline and closes the stream at COMPLETE, PARTIAL or FAILED. Each snapshot carries the cumulative events and optional answer_text. Tool events use call_id to correlate start and finish, stage_code for the tool name, server for the MCP server label and status (running, done or failed). The standard JSON response remains supported by polling. For a live BFF, omit MCP metadata when the source is unknown.
+## Проверки
+
+```sh
+npm test
+npm run build
+npm run preview
+```
+
+Тесты Playwright используют локальный Chrome и отдельную сборку. Переменная `PLAYWRIGHT_CHANNEL` выбирает другой установленный Chromium-канал. Геометрия панелей, карточек и редактора проверяется в реальном браузере.
+
+- [Аккаунты, полномочия и геометрия](tests/account.spec.js)
+- [Карточки, передача B31 и публикация графа](tests/workspace.spec.js)
+- [A19, пустой период и конфликт версий графа](tests/scenarios.spec.js)
+- [Сбои источников, сверка операции, доставка и сводка](tests/failures.spec.js)
+- [Поток событий и JSON-режим](tests/stream.spec.js)
+
+## Подключение BFF
+
+При сборке с `VITE_API_MODE=live` Vite отключает HTTP-моки. В разработке `VITE_BFF_ORIGIN` задаёт адрес прокси. При развёртывании направьте `/auth`, `/idp` и `/v1` к сервисам на том же origin. Права, CSRF, версию намерения, роли согласования и идемпотентность проверяет сервер.
+
+Клиент принимает поток `application/x-ndjson` или обычный `application/json` на `GET /v1/runs/{id}`. В демо каждая строка потока содержит снимок запуска. Поле `answer_text` накапливает ответ. У событий инструмента `call_id` связывает начало и завершение, `stage_code` указывает инструмент, `server` — имя MCP-сервера, `status` — результат шага. В демо операции, доставка и вызовы инструментов моделируются.
+
+[Контракт HTTP](src/lib/openapi.json) · [Тестовые данные](src/lib/fixtures.json) · [Правила разработки](CLAUDE.md)
+
+Интерфейс использует UI SDK, Svelte Flow, Inter и Obel Mono. Лицензия Obel Mono находится в [static/fonts/OFL.txt](static/fonts/OFL.txt). Скрипт `scripts/sync.ps1` обновляет ссылки Git для смежных репозиториев в локальном каталоге `.sync` раз в две минуты.

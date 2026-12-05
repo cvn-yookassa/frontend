@@ -28,6 +28,7 @@
   import { MediaQuery } from "svelte/reactivity";
   const motion = new MediaQuery("(prefers-reduced-motion: reduce)", true);
   import { Button } from "@ui-sdk/svelte/button";
+  import { labels as flowLabels } from "../lib/flow-labels";
   import AgentActivity from "../lib/AgentActivity.svelte";
   import { readRun } from "../lib/run-stream";
   import { supported, approver } from "../lib/cards";
@@ -64,6 +65,34 @@
     receiptState = $state("available");
   let epoch = 0;
   let stream;
+  let currentPeriod = $state("today");
+  let auditOrder = $state("");
+  let selectedRefund = $state(""),
+    auditEvidence = $state(null);
+  let refund = $derived(
+    item?.refund_requests?.find((r) => r.refund_request_ref === selectedRefund),
+  );
+  const factLabels = {
+    ORDER_FOUND: "Заказ найден",
+    STORE_WAITING: "Магазин ожидает оплату",
+    PAYMENT_CANCELED: "Попытка оплаты отменена",
+    PAYMENT_SUCCEEDED: "Оплата получена",
+    MATCH_VERIFIED: "Платёж связан с заказом",
+    RESERVATION_ACTIVE: "Бронь действует",
+    STOCK_UNAVAILABLE: "На складе нет остатка",
+  };
+  async function selectRefund(ref) {
+    selectedRefund = ref;
+    full = false;
+    const choice = item?.refund_requests?.find(
+      (r) => r.refund_request_ref === ref,
+    );
+    amount = (choice?.requested_minor ?? 0) / 100;
+    if (choice?.existing_intent_id && item.refund_requests.length > 1) {
+      const current = await api("/v1/intents/" + choice.existing_intent_id);
+      if (selectedRefund === ref) intent = current;
+    }
+  }
   let finished = $derived(
     ["FAILED", "PARTIAL", "COMPLETE"].includes(run?.run_state),
   );
@@ -116,6 +145,7 @@
     new Intl.NumberFormat("ru-RU", {
       style: "currency",
       currency: "RUB",
+      minimumFractionDigits: 0,
       maximumFractionDigits: 2,
     }).format(v / 100);
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -132,6 +162,8 @@
     panel = "";
     input = "";
     stream?.abort();
+    auditEvidence = null;
+    selectedRefund = "";
     notice = "";
     if (typeof window !== "undefined") replaceState("/", {});
   }
@@ -165,6 +197,7 @@
   }
   async function boot() {
     sess = await operation("GET /v1/session", {}, undefined);
+    if (!sess.memberships.length || !sess.active_tenant) return login();
     commands = await api("/v1/commands");
     if (demo) history = await api("/v1/mock/history");
     const url = new URL(location.href);
@@ -175,6 +208,8 @@
       title = "Согласование операции";
       if (intent.ui?.case_id)
         item = await api("/v1/cases/" + intent.ui.case_id);
+      if (["APPROVED", "SENDING", "SUBMITTED"].includes(intent.intent_state))
+        await refreshOutcome(intent.intent_id, epoch);
     } else if (url.searchParams.has("run"))
       await openRun(url.searchParams.get("run"), "Разбор заказов");
     else if (sess.last_run_id) {
@@ -228,7 +263,7 @@
     commands = await api("/v1/commands");
     if (demo) history = await api("/v1/mock/history");
   }
-  async function openRun(id, name, fresh = false) {
+  async function openRun(id, name, fresh = false, delay = 0) {
     if (!fresh) reset();
     const token = epoch;
     screen = "chat";
@@ -237,6 +272,8 @@
     stream = new AbortController();
     replaceState("/?run=" + encodeURIComponent(id), {});
     try {
+      if (delay > 0) await pause(Math.min(delay, 30000));
+      if (token !== epoch) return;
       for await (const snapshot of readRun(id, stream.signal)) {
         if (token !== epoch) return;
         run = snapshot;
@@ -249,7 +286,20 @@
     text = text.trim();
     if (!text || busy) return;
     const match = text.match(/\b([ab]\d{2})\b/i);
-    const dash = /сводк|дашборд/i.test(text);
+    const dash = /сводк|дашборд|сколько заказов/i.test(text);
+    if (/кто.*(подтверд|одобр|согласова)/i.test(text)) {
+      if (sess.role !== "owner") {
+        error = "Журнал действий доступен владельцу магазина.";
+        return;
+      }
+      auditOrder = match?.[1]?.toUpperCase() || "";
+      panel = "admin";
+      return;
+    }
+    if (dash && run && finished && !item && !intent) {
+      await dashboard();
+      return;
+    }
     if (
       !match &&
       !dash &&
@@ -259,7 +309,13 @@
       error = "Уточните запрос: разобрать заказы или открыть сводку?";
       return;
     }
+    const period = command
+      ? commands.find((c) => c.command_id === command)?.period_rule || "today"
+      : /вчера/i.test(text)
+        ? "yesterday"
+        : "today";
     reset();
+    currentPeriod = period;
     screen = "chat";
     title = text;
     busy = true;
@@ -269,10 +325,13 @@
         "/v1/runs",
         command
           ? { command_id: command }
-          : { kind: "scan_exceptions", period: "today" },
+          : {
+              kind: "scan_exceptions",
+              period,
+            },
       );
       if (token !== epoch) return;
-      await openRun(r.run_id, text, true);
+      await openRun(r.run_id, text, true, r.poll_after_ms);
       if (run?.run_id !== r.run_id) return;
       history = [
         {
@@ -296,10 +355,30 @@
       if (token === epoch) busy = false;
     }
   }
+  async function loadMore() {
+    const current = run;
+    const page = await api(
+      "/v1/runs/" +
+        encodeURIComponent(current.run_id) +
+        "?cursor=" +
+        encodeURIComponent(current.next_cursor),
+    );
+    if (
+      run?.run_id !== current.run_id ||
+      run.next_cursor !== current.next_cursor
+    )
+      return;
+    const cases = new Map(current.cases.map((c) => [c.case_id, c]));
+    for (const c of page.cases) cases.set(c.case_id, c);
+    run = { ...run, cases: [...cases.values()], next_cursor: page.next_cursor };
+  }
   async function dashboard() {
-    summary = await operation("GET /v1/dashboard", {}, undefined, {
-      query: new URLSearchParams({ run_id: run.run_id }),
+    const id = run.run_id;
+    const result = await operation("GET /v1/dashboard", {}, undefined, {
+      query: new URLSearchParams({ run_id: id }),
     });
+    if (run?.run_id !== id) return;
+    summary = result;
     extra = "dashboard";
   }
   async function openCase(id) {
@@ -310,14 +389,22 @@
     item = c;
     intent = null;
     extra = "";
-    amount = (c.refund_requests?.[0]?.requested_minor || 0) / 100;
+    auditEvidence = null;
+    await selectRefund(
+      c.refund_requests?.length === 1
+        ? c.refund_requests[0].refund_request_ref
+        : "",
+    );
     if (c.existing_intent_id)
       intent = await api("/v1/intents/" + c.existing_intent_id);
   }
   async function prepare(type) {
+    const context = epoch,
+      caseId = item.case_id;
     const b = { type, expected_case_version: item.case_version };
     if (type === "REFUND") {
-      const r = item.refund_requests[0];
+      const r = refund;
+      if (!r) return;
       Object.assign(b, {
         payment_ref: r.payment_ref,
         refund_request_ref: r.refund_request_ref,
@@ -331,8 +418,29 @@
         template_id: "payment_ready",
         source_intent_id: intent.intent_id,
       });
-    intent = await api("/v1/cases/" + item.case_id + "/intents", b);
+    const result = await api("/v1/cases/" + caseId + "/intents", b);
+    if (context !== epoch || item?.case_id !== caseId) return;
+    intent = result;
     replaceState("/?intent=" + intent.intent_id, {});
+  }
+  async function refreshOutcome(id, token) {
+    while (token === epoch) {
+      const next = await api("/v1/intents/" + id);
+      if (token !== epoch || intent?.intent_id !== id) return;
+      intent = next;
+      if (
+        next.intent_state === "SUCCEEDED" &&
+        next.preview?.type === "REFUND" &&
+        item
+      ) {
+        const updated = await api("/v1/cases/" + item.case_id);
+        if (token !== epoch || intent?.intent_id !== id) return;
+        item = updated;
+      }
+      if (!["SENDING", "APPROVED", "SUBMITTED"].includes(next.intent_state))
+        break;
+      await pause(550);
+    }
   }
   async function decide(op) {
     if (busy) return;
@@ -351,14 +459,7 @@
           : {},
         { headers },
       );
-      while (token === epoch) {
-        const next = await api("/v1/intents/" + i.intent_id);
-        if (token !== epoch) return;
-        intent = next;
-        if (!["SENDING", "APPROVED", "SUBMITTED"].includes(next.intent_state))
-          break;
-        await pause(550);
-      }
+      await refreshOutcome(i.intent_id, token);
     } finally {
       if (token === epoch) busy = false;
     }
@@ -391,15 +492,14 @@
       before_seq: run.before_seq,
     });
     const v = await api("/v1/evidence/audit?" + q);
-    extra = v.items.length
-      ? v.items.map((e) => e.event_code || e.kind).join(" · ")
-      : "В этом снимке событий нет";
+    if (run?.run_id === q.get("run_id") && item?.case_id === q.get("case_id"))
+      auditEvidence = v;
   }
-  async function saveCmd(scope) {
+  async function saveCmd(scope, reasonFilter = "all") {
     await api("/v1/commands", {
       kind: "scan_exceptions",
-      period_rule: "today",
-      filters: {},
+      period_rule: currentPeriod,
+      filters: reasonFilter === "all" ? {} : { reason_codes: [reasonFilter] },
       label_code: "daily_scan",
       scope,
     });
@@ -592,6 +692,25 @@
                       {reason[c.reason_codes[0]] || "Проверить заказ"}
                     </span><ChevronRight size={15} />
                   </Button>{/each}
+                {#if run.next_cursor}<Button onclick={() => guard(loadMore)}>
+                    Показать ещё заказы
+                  </Button>{/if}
+                {#if run.run_state === "COMPLETE" && run.totals.checked_orders === 0}<p>
+                    За выбранный период заказов нет.
+                  </p>{/if}
+                {#if run.run_state === "PARTIAL"}<p>
+                    Недоступные источники: {run.source_coverage
+                      .filter((c) => c.status !== "complete")
+                      .map(
+                        (c) =>
+                          ({
+                            orders: "Заказы",
+                            payments: "Платежи",
+                            stock: "Склад",
+                          })[c.source] || c.source,
+                      )
+                      .join(", ")}
+                  </p>{/if}
                 <div class="tools">
                   <Button onclick={() => guard(dashboard)}>
                     Открыть сводку
@@ -626,23 +745,58 @@
                 ← {run ? "К результатам разбора" : "В кабинет"}
               </Button>
               <h3>Заказ {item.order_ref}</h3>
-              <p>{reason[item.reason_codes[0]] || "Состояние согласовано"}</p>
+              <p>
+                {reason[item.reason_codes[0]] ||
+                  flowLabels[item.flow_outcome] ||
+                  "Состояние согласовано"}
+              </p>
+              {#if !supported(item.ui)}<p>
+                  Формат карточки обновился. Ниже доступны факты заказа.
+                </p>{/if}
               {#each item.facts as f}<div class="fact">
                   <b>
                     {{ orders: "Заказы", payments: "Платежи", stock: "Склад" }[
                       f.source
                     ] || f.source}
                   </b>
-                  {f.amount_minor != null
-                    ? rub(f.amount_minor)
-                    : action[f.fact_code] || f.fact_code}
+                  <span>
+                    {factLabels[f.fact_code] ||
+                      action[f.fact_code] ||
+                      f.fact_code}{#if f.amount_minor != null}<strong>
+                        · {rub(f.amount_minor)}
+                      </strong>{/if}
+                  </span>
                   <small>
                     {new Date(f.checked_at).toLocaleTimeString("ru")}
                   </small>
                 </div>{/each}{#if item.subject?.customer.state === "masked"}<p>
                   {item.subject.customer.value} · {item.subject.phone.value}
                 </p>{/if}
-              {#if !intent}{#if item.possible_actions.includes("REFUND")}<label>
+              {#if item.refund_requests?.length}
+                {#if item.refund_requests.length > 1}<label>
+                    Запрос на возврат<select
+                      value={selectedRefund}
+                      onchange={(e) =>
+                        guard(() => selectRefund(e.currentTarget.value))}
+                    >
+                      <option value="">
+                        Выберите обращение
+                      </option>{#each item.refund_requests as r}<option
+                          value={r.refund_request_ref}
+                        >
+                          {r.refund_request_ref} · {rub(r.requested_minor)}
+                        </option>{/each}
+                    </select>
+                  </label>{/if}
+                {#if refund}<div class="refund-summary">
+                    <span>
+                      Запрошено <b>{rub(refund.requested_minor)}</b>
+                    </span><span>
+                      Доступно к возврату <b>{rub(refund.available_minor)}</b>
+                    </span><small>Обращение {refund.refund_request_ref}</small>
+                  </div>{/if}
+              {/if}
+              {#if !intent}{#if supported(item.ui) && sess.role !== "viewer" && refund && item.possible_actions.includes("REFUND")}<label>
                     <input type="checkbox" bind:checked={full} /> Полный возврат
                   </label><label>
                     Сумма возврата, ₽<input
@@ -652,13 +806,29 @@
                       disabled={full}
                       bind:value={amount}
                     />
-                  </label>{/if}{#each item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<Button
+                  </label>{/if}{#each sess.role !== "viewer" && item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<Button
+                    disabled={a === "REFUND" &&
+                      (!refund ||
+                        !(full
+                          ? refund.available_minor > 0
+                          : amount > 0 &&
+                            Math.round(amount * 100) <=
+                              refund.available_minor))}
                     onclick={() => guard(() => prepare(a))}
                   >
-                    {action[a]}
+                    {action[a]}{a === "REFUND" && refund
+                      ? " · " +
+                        rub(
+                          full
+                            ? refund.available_minor
+                            : Math.round((amount || 0) * 100),
+                        )
+                      : ""}
                   </Button>{/each}{/if}
               {#if item.flow_path}<div class="logs">
-                  {item.flow_path.join(" → ")} · {item.flow_outcome}
+                  {item.flow_path.join(" → ")} · {flowLabels[
+                    item.flow_outcome
+                  ] || item.flow_outcome}
                 </div>{/if}{#if run}<Button
                   class="link"
                   onclick={() => guard(evidence)}
@@ -681,9 +851,15 @@
               <h3>
                 {stateLabels[intent.intent_state] || "Состояние операции"}
               </h3>
-              {#if intent.intent_state === "PREPARED" && intent.expires_at}<small>
+              {#if intent.intent_state === "UNKNOWN"}<p>
+                  Исполнение не подтверждено.{intent.observed_at
+                    ? " Последняя проверка · " +
+                      new Date(intent.observed_at).toLocaleString("ru")
+                    : ""}
+                </p>{/if}
+              {#if intent.intent_state === "PREPARED" && (intent.expires_at || intent.ui?.primary_action?.expires_at)}<small>
                   Действительно до {new Date(
-                    intent.expires_at,
+                    intent.expires_at || intent.ui?.primary_action?.expires_at,
                   ).toLocaleTimeString("ru")}
                 </small>{/if}
               <p>
@@ -698,6 +874,28 @@
                   ? rub(intent.preview.amount_minor)
                   : ""}
               </p>
+              {#if intent.intent_state === "SUCCEEDED" && intent.preview?.type === "REFUND" && item?.refund_requests?.length}<p>
+                  Остаток к возврату · {rub(
+                    item.refund_requests[0].available_minor,
+                  )}
+                </p>{/if}
+              {#if intent.type === "REFUND" || intent.preview?.type === "REFUND"}<p>
+                  {intent.refund_request_ref
+                    ? "Обращение " + intent.refund_request_ref + " · "
+                    : ""}{intent.eligible_role === "owner"
+                    ? "Согласует владелец"
+                    : "Возврат покупателю"}
+                </p>{/if}
+              {#if intent.intent_state === "PREPARED" && intent.preview?.type === "SEND_MESSAGE"}
+                <div class="refund-summary">
+                  <strong>Сообщение покупателю</strong><span>
+                    {intent.preview.channel || "Канал магазина"}
+                  </span>
+                  <p>
+                    {intent.preview.safe_text ||
+                      "Платёжная ссылка для вашего заказа готова."}
+                  </p>
+                </div>{/if}
               {#if intent.provider_state === "pending" && ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type)}<p>
                   Ссылка готова. Оплата ожидается.
                 </p>{/if}{#if intent.delivery_state}<p>
@@ -711,7 +909,8 @@
                     disabled={busy}
                     onclick={() => guard(() => decide("approve"))}
                   >
-                    {approveLabel[intent.preview?.type || intent.type] ||
+                    {intent.ui?.primary_action?.label ||
+                      approveLabel[intent.preview?.type || intent.type] ||
                       "Подтвердить операцию"}
                   </Button>{:else if sess.role === "viewer"}<p>
                     Операция ожидает подтверждения сотрудником с правом
@@ -726,7 +925,9 @@
                         extra = "Ссылка скопирована";
                       })}
                   >
-                    Скопировать ссылку владельцу
+                    Скопировать ссылку владельцу{intent.preview?.order_ref
+                      ? " · " + intent.preview.order_ref
+                      : ""}
                   </Button>{/if}{#if sess?.role !== "viewer"}<Button
                     onclick={() => guard(() => decide("reject"))}
                   >
@@ -759,10 +960,33 @@
                   Вернуться к заказам
                 </Button>{/if}
             </article>{/if}
+          {#if intent && item && run}<Button
+              class="link"
+              onclick={() => guard(evidence)}
+            >
+              История заказа
+            </Button>{/if}
+          {#if item}
+            {#if auditEvidence}<section class="audit-history">
+                <h4>История на момент разбора</h4>
+                {#each auditEvidence.items as ev}<p>
+                    {stateLabels[ev.kind] || ev.kind} · {roles[ev.actor_role] ||
+                      "Система"}<small>
+                      {new Date(ev.observed_at).toLocaleString(
+                        "ru",
+                      )}{ev.refund_request_ref
+                        ? " · " + ev.refund_request_ref
+                        : ""}
+                    </small>
+                  </p>{:else}<p>В этом снимке событий нет</p>{/each}
+                {#if auditEvidence.has_older_authorized_events}<small>
+                    Показаны последние {auditEvidence.limit} событий.
+                  </small>{/if}
+              </section>{/if}{/if}
           {#if extra === "dashboard" && summary}<Dashboard
               value={summary}
               reasons={reason}
-              onsave={() => guard(() => saveCmd("personal"))}
+              onsave={(segment) => guard(() => saveCmd("personal", segment))}
               {run}
               role={sess.role}
               oncase={(id) => guard(() => openCase(id))}
@@ -885,6 +1109,7 @@
               {c.name}
             </Button>{:else}<p>Диалогов нет</p>{/each}
         {:else if panel === "admin" && sess?.role === "owner"}<Admin
+            {auditOrder}
             tenant={sess.active_tenant}
             oninspect={(event) =>
               guard(async () => {
@@ -937,7 +1162,10 @@
               </option><option value="dark">Тёмная</option>
             </select>
           </label>{#if sess.role === "owner"}<Button
-              onclick={() => (panel = "admin")}
+              onclick={() => {
+                auditOrder = "";
+                panel = "admin";
+              }}
             >
               <SlidersHorizontal size={16} /> Настройки магазина
             </Button>{/if}{#if demo}<details>
