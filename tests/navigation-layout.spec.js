@@ -22,6 +22,21 @@ test("Поиск, недавние диалоги и границы редакт
         deskBounds.width / 2,
     ),
   ).toBeLessThan(2);
+  const prevented = await page.evaluate(
+    () =>
+      !window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "л",
+          code: "KeyK",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+  );
+  expect(prevented).toBe(true);
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("Escape");
   const recent = page.getByRole("region", { name: "Недавние диалоги" });
   await expect(page.locator("main").getByText("Недавние")).toHaveCount(0);
   await page.getByRole("button", { name: "Раскрыть панель" }).click();
@@ -73,6 +88,18 @@ test("Поиск, недавние диалоги и границы редакт
     ).toBeLessThanOrEqual(1);
   }
   await page.getByLabel("Перейти к узлу").selectOption("analysis");
+  const controls = await page
+    .locator(".workflow-command-row")
+    .evaluate((row) =>
+      [...row.children]
+        .filter((el) => el.matches("label, details, button"))
+        .map(
+          (el) =>
+            el.getBoundingClientRect().y +
+            el.getBoundingClientRect().height / 2,
+        ),
+    );
+  expect(Math.max(...controls) - Math.min(...controls)).toBeLessThan(2);
   const inspector = await page.locator(".workflow-inspector").boundingBox();
   expect(inspector.y + inspector.height).toBeLessThanOrEqual(541);
   const actions = page.getByRole("button", {

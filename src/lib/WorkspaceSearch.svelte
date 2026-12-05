@@ -112,19 +112,15 @@
   }}
 >
   <label
-    class="flex h-10 cursor-text items-center gap-2.5 rounded-lg border border-mute/50 bg-card px-3 text-ink transition-colors hover:border-mute focus-within:border-accent focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent"
+    class="flex h-10 cursor-text items-center gap-2.5 rounded-lg border border-line bg-card px-3 text-ink transition-colors focus-within:border-accent focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent"
   >
-    <Search class="size-[18px] shrink-0" /><span
-      class="hidden text-sm font-semibold md:inline"
-    >
-      Поиск
-    </span><input
+    <Search class="size-[18px] shrink-0" /><input
       bind:this={field}
       type="search"
       aria-label="Поиск по системе"
       placeholder={desktop.current
         ? "Заказы, диалоги, команды…"
-        : "Поиск по системе"}
+        : "Заказы и диалоги…"}
       class="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-mute outline-none"
       bind:value={query}
       oninput={() => {
