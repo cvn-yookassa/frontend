@@ -77,8 +77,12 @@
   let verdict = $derived.by(() => {
     if (manual)
       return "Агент не нашёл безопасного действия. Нужна ручная проверка.";
-    if (mismatch)
-      return `Покупатель оплатил ${rub(fact("PAYMENT_SUCCEEDED").amount_minor)}, а магазин всё ещё ждёт оплату.`;
+    if (mismatch) {
+      const amount = fact("PAYMENT_SUCCEEDED").amount_minor;
+      return Number.isFinite(amount)
+        ? `Покупатель оплатил ${rub(amount)}, а магазин всё ещё ждёт оплату.`
+        : "Оплата получена, а магазин всё ещё ждёт оплату.";
+    }
     if (fact("STORE_WAITING") && fact("PAYMENT_CANCELED"))
       return "Попытка оплаты отменена, заказ остаётся неоплаченным.";
     if (reason === "REFUND_REQUESTED" && item.refund_requests?.length) {
@@ -180,9 +184,11 @@
 
     <section
       aria-label="Сверка источников"
-      class="grid gap-1 border-y border-line py-3"
+      class="source-table grid gap-y-1 border-y border-line py-3"
     >
-      <h4 class="mb-1 text-xs font-medium text-mute">Сверка источников</h4>
+      <h4 class="col-span-full mb-1 text-xs font-medium text-mute">
+        Сверка источников
+      </h4>
       {#each groups as g}
         {@const Icon = icons[g.source] || Store}
         <div class="source-line">
@@ -411,11 +417,16 @@
 {/if}
 
 <style>
+  .source-table {
+    grid-template-columns: minmax(6rem, 0.35fr) minmax(0, 1fr) max-content;
+    column-gap: 0.75rem;
+  }
   .source-line {
     display: grid;
-    grid-template-columns: minmax(5.75rem, 0.35fr) minmax(0, 1fr) auto;
-    align-items: baseline;
-    gap: 0.6rem;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: start;
+    line-height: 1.25rem;
     padding: 0.25rem 0;
     font-size: 0.8125rem;
   }
@@ -431,14 +442,17 @@
     flex: none;
   }
   @media (max-width: 450px) {
+    .source-table {
+      grid-template-columns: minmax(0, 1fr) max-content;
+    }
     .source-line {
-      grid-template-columns: minmax(0, 1fr) auto;
       row-gap: 0.125rem;
     }
     .source-line > div,
     .source-line > [role="status"] {
       grid-column: 1/-1;
       grid-row: 2;
+      padding-inline-start: 1.375rem;
     }
     .source-line small {
       grid-column: 2;
