@@ -45,7 +45,7 @@ test("потеря ответа, сверка, отдельное согласи
   await page
     .getByRole("button", { name: "Создать ссылку", exact: true })
     .click();
-  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await page.getByRole("button", { name: /^Подтвердить / }).click();
   await expect(
     page.getByRole("heading", { name: "Исход уточняется" }),
   ).toBeVisible();

@@ -173,10 +173,22 @@ function dispatch(s, path, method, b, h, q) {
     });
     if (s.t === "beta")
       run.comparison = { source: "unavailable", pair_count: 0 };
-    run.events = ["orders_find_exceptions", "order_get", "stock_get"].map(
-      (stage_code, i) => ({ seq: i + 1, stage_code, occurred_at: now }),
+    const started = Date.now();
+    run.events = ["orders_find_exceptions", "order_get", "stock_get"].flatMap(
+      (stage_code, i) =>
+        [
+          "running",
+          stage_code === "stock_get" && s.partial ? "failed" : "done",
+        ].map((status, j) => ({
+          seq: i * 2 + j + 1,
+          call_id: String(i),
+          stage_code,
+          status,
+          server: "OrderRescue · демо",
+          occurred_at: new Date(started + i * 720 + j * 540).toISOString(),
+        })),
     );
-    run.last_seq = 3;
+    run.last_seq = run.events.length;
     for (const source of run.source_coverage) source.checked_at = now;
     if (s.partial) {
       run.totals.checked_orders = Math.max(0, orders.length - 1);
@@ -217,9 +229,31 @@ function dispatch(s, path, method, b, h, q) {
   if (path.startsWith("/v1/runs/")) {
     const record = d.runs[path.split("/")[3]];
     if (!record) fault(404, "OBJECT_NOT_FOUND");
-    return Date.now() - record.at < 600
-      ? { ...record.run, run_state: "RUNNING", cases: [] }
-      : record.run;
+    const final = record.run;
+    if (!final.events.some((e) => e.call_id)) return final;
+    const nowMs = Date.now();
+    const events = final.events.filter(
+      (e) => Date.parse(e.occurred_at) <= nowMs,
+    );
+    const elapsed = nowMs - Date.parse(final.events.at(-1).occurred_at);
+    const parts = [
+      `Проверено заказов: ${final.totals.checked_orders}. `,
+      `Требуют внимания: ${final.totals.exception_orders}.`,
+    ];
+    if (final.run_state === "PARTIAL") parts.push(" Данные склада недоступны.");
+    const answer_text = parts
+      .slice(0, Math.max(0, Math.floor(elapsed / 320)))
+      .join("");
+    if (elapsed >= (parts.length + 1) * 320) return { ...final, answer_text };
+    return {
+      ...final,
+      run_state: "RUNNING",
+      events,
+      last_seq: events.at(-1)?.seq || 0,
+      cases: [],
+      source_coverage: [],
+      answer_text,
+    };
   }
   if (path === "/v1/dashboard") {
     const r = d.runs[q.get("run_id")]?.run;
@@ -780,6 +814,30 @@ export function mockPlugin() {
           return send(cached.status, cached.data);
         }
         const data = dispatch(s, p, req.method, b, req.headers, u.searchParams);
+        if (
+          req.method === "GET" &&
+          /^\/v1\/runs\/[^/]+$/.test(p) &&
+          req.headers.accept?.includes("application/x-ndjson")
+        ) {
+          res.writeHead(200, {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+          });
+          const epoch = s.epoch;
+          let frame = data,
+            previous = "";
+          while (!res.destroyed && s.epoch === epoch && !s.out) {
+            const line = JSON.stringify(frame);
+            if (line !== previous) res.write(line + "\n");
+            if (!["QUEUED", "RUNNING"].includes(frame.run_state)) break;
+            previous = line;
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            if (res.destroyed || s.epoch !== epoch || s.out) break;
+            frame = dispatch(s, p, "GET", {}, req.headers, u.searchParams);
+          }
+          return res.end();
+        }
         const status =
           req.method === "POST" &&
           (p === "/v1/runs" ||

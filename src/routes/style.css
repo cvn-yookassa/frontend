@@ -631,3 +631,55 @@ button.send:hover {
     gap: 5px;
   }
 }
+
+.conversation .request-title {
+  width: fit-content;
+  max-width: 90%;
+  margin: 22px 0 24px auto;
+  padding: 11px 16px;
+  border-radius: 18px 18px 4px 18px;
+  background: var(--soft);
+  font:
+    500 16px/1.5 "Inter Variable",
+    sans-serif;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.025em;
+}
+.conversation .answer {
+  background: transparent;
+  border: 0;
+  padding: 12px 0;
+}
+.conversation h3 {
+  font-size: 20px;
+  letter-spacing: -0.04em;
+  margin: 0 0 10px;
+}
+.conversation h4 {
+  margin: 20px 0 4px;
+  font-size: 13px;
+  color: var(--mute);
+  font-weight: 500;
+}
+.conversation .row b {
+  font-family: Obel, monospace;
+  font-size: 13px;
+}
+.conversation .row span {
+  text-align: left;
+}
+.conversation .fact {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.conversation .fact small {
+  margin-left: auto;
+}
+.conversation article > .link {
+  display: block;
+  margin-top: 10px;
+}
+.conversation .tools button {
+  font-size: 12px;
+}

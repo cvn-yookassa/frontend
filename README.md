@@ -11,3 +11,7 @@ Run npm test for browser checks with local Chrome. PLAYWRIGHT_CHANNEL selects an
 scripts/sync.ps1 fetches backend and deploy every two minutes into .sync/{backend,deploy}.git. The single-instance watcher runs until stopped. Read each repository’s log under .sync. Use git --git-dir=.sync/backend.git log --remotes to inspect changes. Credentials come from Git. The sibling working trees remain under their owners’ control.
 
 The interface uses UI SDK primitives, Svelte Flow, Inter from Fontsource and Obel Mono (OFL in static/fonts).
+
+### Run updates
+
+GET /v1/runs/{id} accepts application/x-ndjson or application/json. The demo writes one complete Run snapshot per newline and closes the stream at COMPLETE, PARTIAL or FAILED. Each snapshot carries the cumulative events and optional answer_text. Tool events use call_id to correlate start and finish, stage_code for the tool name, server for the MCP server label and status (running, done or failed). The standard JSON response remains supported by polling. For a live BFF, omit MCP metadata when the source is unknown.

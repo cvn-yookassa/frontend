@@ -17,12 +17,13 @@ test("Alpha: история, инструменты, исправление и �
 }) => {
   await page.goto("/");
   await page.getByRole('button',{name:'Все',exact:true}).click();await expect(page.getByRole('dialog').getByText('Сверка платёжных статусов')).toBeVisible();await page.getByRole('button',{name:'Закрыть',exact:true}).click();
-  await scan(page);
-  await page.getByRole("button", { name: "Ход разбора" }).click();
-  await expect(page.getByText("↳ stock_get()")).toBeVisible();
+  await page.getByRole("button", { name: "Разобрать заказы", exact: true }).click();
+  await expect(page.getByText("В работе", {exact:true}).first()).toBeVisible();
+  await expect(page.getByText("stock_get", {exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Разбор завершён"})).toBeVisible();
   await page.getByRole("button", { name: /A18/ }).click();
   await page.getByRole("button", { name: "Исправить статус" }).click();
-  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await page.getByRole("button", { name: /^Подтвердить / }).click();
   await expect(page.getByRole("heading", { name: "Выполнено" })).toBeVisible();
   await page.setViewportSize({ width: 360, height: 740 });
   expect(
@@ -40,7 +41,7 @@ test("B31: менеджер передаёт владельцу", async ({ page 
   const handoff = page.url();
   await persona(page, "beta-owner");
   await page.goto(handoff);
-  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await page.getByRole("button", { name: /^Подтвердить / }).click();
   await expect(page.getByRole("heading", { name: "Выполнено" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Выполнено" })).toBeVisible();
@@ -49,6 +50,7 @@ test("Beta: склад, публикация графа и модель", async 
   await persona(page, "beta-owner");
   await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
   await page.getByRole("button", { name: "Настройки магазина" }).click();
+  await page.getByRole("button", {name:"Настроить интеграции"}).click();
   await page.getByRole("button", { name: "Склад", exact: true }).click();
   await page.getByRole("button", { name: "Проверить привязку" }).click();
   await page.getByRole("button", { name: "Включить", exact: true }).click();

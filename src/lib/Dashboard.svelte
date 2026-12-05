@@ -1,6 +1,6 @@
 <script>
   import { request } from "./api";
-  let { value, run, role, oncase, onchange } = $props();
+  let { value, run, role, oncase, onchange, onsave, reasons } = $props();
   let segment = $state("all"),
     manual = $state(400),
     assisted = $state(100),
@@ -63,13 +63,13 @@
       </option>{#each [...new Set(run.cases.map((c) => c.reason_codes[0]))] as reason}<option
           value={reason}
         >
-          {reason}
+          {reasons[reason] || reason}
         </option>{/each}
     </select>
   </label>{#each run.cases.filter((c) => segment === "all" || c.reason_codes.includes(segment)) as c}<button
       onclick={() => oncase(c.case_id)}
     >
-      {c.order_ref}
+      Открыть заказ {c.order_ref}
     </button>{/each}
   {#if role === "owner"}<button onclick={() => save("layout")}>
       Сохранить вид
@@ -80,5 +80,8 @@
         С помощником, с<input type="number" min="1" bind:value={assisted} />
       </label><button onclick={() => save("pair")}>Сохранить пару</button>
     </details>{/if}
+  {#if role !== "viewer"}<button onclick={onsave}>
+      Сохранить команду
+    </button>{/if}
   <p aria-live="polite">{msg}</p>
 </article>

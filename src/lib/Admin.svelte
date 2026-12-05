@@ -3,7 +3,8 @@
   import Graph from "./Graph.svelte";
   import { onMount } from "svelte";
   let { tenant } = $props();
-  let tab = $state("Профиль"),
+  let advanced = $state(false);
+  let tab = $state("Журнал"),
     msg = $state(""),
     endpoint = $state("https://model.example.test/v1"),
     model = $state("demo-model"),
@@ -161,7 +162,7 @@
 </script>
 
 <div class="tabs">
-  {#each ["Профиль", "Модель", "Склад", "Граф", "Журнал"] as t}<button
+  {#each ["Журнал", "Профиль", ...(advanced ? ["Модель", "Склад", "Граф"] : [])] as t}<button
       class:active={tab === t}
       onclick={() => {
         tab = t;
@@ -170,6 +171,15 @@
     >
       {t}
     </button>{/each}
+  <button
+    aria-expanded={advanced}
+    onclick={() => {
+      advanced = !advanced;
+      if (!advanced && !["Журнал", "Профиль"].includes(tab)) tab = "Журнал";
+    }}
+  >
+    {advanced ? "Скрыть интеграции" : "Настроить интеграции"}
+  </button>
 </div>
 {#if tab === "Профиль"}<h3>Профиль магазина</h3>
   <label>
@@ -210,11 +220,22 @@
   </button>
 {:else if tab === "Граф"}<Graph />
 {:else}<h3>Журнал операций</h3>
-  <label>
-    Глубина истории<input type="number" min="1" max="50" bind:value={depth} />
-  </label><button onclick={() => act("policy")}>
-    Сохранить
-  </button>{#each events as ev}<p>
-      {ev.seq} · {ev.event_code} · {ev.actor_role}
+  <details>
+    <summary>Настроить глубину истории</summary><label>
+      Глубина истории<input type="number" min="1" max="50" bind:value={depth} />
+    </label><button onclick={() => act("policy")}>
+      Сохранить глубину истории
+    </button>
+  </details>
+  {#each events as ev}<p>
+      {new Date(ev.occurred_at).toLocaleString("ru")} · {{
+        SUCCEEDED: "Операция выполнена",
+        APPROVED: "Операция подтверждена",
+        REJECTED: "Операция отклонена",
+      }[ev.event_code] || ev.event_code} · {{
+        owner: "Владелец",
+        manager: "Менеджер",
+        viewer: "Наблюдатель",
+      }[ev.actor_role] || "Система"}
     </p>{:else}<p>Записей пока нет.</p>{/each}{/if}
 <p aria-live="polite">{msg}</p>

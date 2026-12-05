@@ -24,13 +24,9 @@
     CornerDownLeft,
     Command,
   } from "lucide-svelte";
-  import {
-    Accordion,
-    AccordionItem,
-    AccordionHeader,
-    AccordionTrigger,
-    AccordionPanel,
-  } from "@ui-sdk/svelte/accordion";
+  import { Button } from "@ui-sdk/svelte/button";
+  import AgentActivity from "../lib/AgentActivity.svelte";
+  import { readRun } from "../lib/run-stream";
   import { supported, approver } from "../lib/cards";
   import { operation } from "../lib/client";
   import { request as api, demo, invalidate } from "../lib/api";
@@ -47,6 +43,7 @@
     run = $state(null),
     item = $state(null),
     intent = $state(null),
+    notice = $state(""),
     extra = $state(""),
     busy = $state(false),
     error = $state(""),
@@ -59,11 +56,14 @@
     partial = $state(false),
     unknown = $state(false),
     commands = $state([]),
-    activity = $state([]),
     summary = $state(null);
   let full = $state(false),
     receiptState = $state("available");
   let epoch = 0;
+  let stream;
+  let finished = $derived(
+    ["FAILED", "PARTIAL", "COMPLETE"].includes(run?.run_state),
+  );
   const roles = {
       owner: "Владелец",
       manager: "Менеджер",
@@ -81,6 +81,13 @@
       FIX_ORDER: "Исправить статус",
       REFUND: "Подготовить возврат",
       SEND_MESSAGE: "Подготовить отправку",
+    },
+    approveLabel = {
+      REFUND: "Подтвердить возврат",
+      FIX_ORDER: "Подтвердить исправление статуса",
+      ISSUE_PAYMENT: "Подтвердить создание ссылки",
+      ISSUE_INVOICE: "Подтвердить выставление счёта",
+      SEND_MESSAGE: "Подтвердить отправку сообщения",
     },
     stateLabels = {
       PREPARED: "Предпросмотр",
@@ -116,7 +123,8 @@
     error = "";
     panel = "";
     input = "";
-    activity = [];
+    stream?.abort();
+    notice = "";
     if (typeof window !== "undefined") replaceState("/", {});
   }
   async function guard(fn) {
@@ -184,7 +192,10 @@
     guard(boot);
     return () => channel.close();
   });
-  onDestroy(() => epoch++);
+  onDestroy(() => {
+    epoch++;
+    stream?.abort();
+  });
   function applyTheme() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("or-theme", theme);
@@ -199,34 +210,19 @@
     commands = await api("/v1/commands");
     if (demo) history = await api("/v1/mock/history");
   }
-  async function openRun(id, name) {
-    reset();
+  async function openRun(id, name, fresh = false) {
+    if (!fresh) reset();
     const token = epoch;
     screen = "chat";
     busy = true;
     title = name;
-    activity = ["orders_find_exceptions"];
+    stream = new AbortController();
     replaceState("/?run=" + encodeURIComponent(id), {});
     try {
-      while (token === epoch) {
-        let r;
-        try {
-          r = await api("/v1/runs/" + id);
-        } catch (e) {
-          if (![429, 503].includes(e.status)) throw e;
-          activity = ["Повтор чтения после задержки"];
-          await pause(
-            Math.min(30000, Math.max(1, Number(e.retryAfter) || 2) * 1000),
-          );
-          continue;
-        }
+      for await (const snapshot of readRun(id, stream.signal)) {
         if (token !== epoch) return;
-        run = r;
-        if (!["RUNNING", "QUEUED"].includes(r.run_state)) break;
-        await pause(350);
+        run = snapshot;
       }
-      if (token === epoch)
-        activity = (run?.events || []).map((event) => event.stage_code);
     } finally {
       if (token === epoch) busy = false;
     }
@@ -246,6 +242,8 @@
       return;
     }
     reset();
+    screen = "chat";
+    title = text;
     busy = true;
     const token = epoch;
     try {
@@ -256,7 +254,7 @@
           : { kind: "scan_exceptions", period: "today" },
       );
       if (token !== epoch) return;
-      await openRun(r.run_id, text);
+      await openRun(r.run_id, text, true);
       if (run?.run_id !== r.run_id) return;
       history = [
         {
@@ -277,7 +275,7 @@
       } else if (match) await openCase("case_" + match[1].toLowerCase());
       else if (dash) await dashboard();
     } finally {
-      if (token === epoch || !run) busy = false;
+      if (token === epoch) busy = false;
     }
   }
   async function dashboard() {
@@ -386,7 +384,7 @@
       scope,
     });
     commands = await api("/v1/commands");
-    extra = "Команда сохранена";
+    notice = "Команда сохранена";
   }
 </script>
 
@@ -489,58 +487,53 @@
               size={13}
             />Диалог
           </div>
-          <h2>{title}</h2>
-          <Accordion>
-            <AccordionItem value="trace">
-              <AccordionHeader>
-                <AccordionTrigger class="trace">
-                  <Activity size={15} /> Ход разбора <ChevronDown size={13} />
-                </AccordionTrigger>
-              </AccordionHeader><AccordionPanel>
-                <div class="logs">
-                  {#each activity as step}<div>
-                      ↳ {step}()
-                    </div>{/each}{#each run?.source_coverage || [] as c}<div>
-                      {c.source} / {c.status} / {c.checked_at}
-                    </div>{/each}
-                </div>
-              </AccordionPanel>
-            </AccordionItem>
-          </Accordion>
-          {#if busy}<p role="status">Проверяем состояние…</p>{/if}
-          {#if run && !item && !intent && !busy}<div class="answer">
-              <h3>
-                {run.run_state === "PARTIAL"
-                  ? "Частичный результат"
-                  : "Разбор завершён"}
-              </h3>
-              <p>
-                {run.totals.checked_orders} проверено · {run.totals
-                  .exception_orders} требуют внимания
+          <h2 class="request-title">{title}</h2>
+          <AgentActivity
+            events={run?.events || []}
+            pending={busy && !item && !intent && !finished}
+          />
+          {#if !item && !intent && run && (run.answer_text || finished) && extra !== "dashboard"}<div
+              class="answer"
+            >
+              {#if finished}<h3>
+                  {run.run_state === "FAILED"
+                    ? "Разбор прерван"
+                    : run.run_state === "PARTIAL"
+                      ? "Частичный результат"
+                      : "Разбор завершён"}
+                </h3>{/if}
+              <p aria-live="polite">
+                {run.answer_text ||
+                  (run.run_state === "FAILED"
+                    ? "Не удалось завершить проверку."
+                    : `Проверено заказов: ${run.totals.checked_orders}. Требуют внимания: ${run.totals.exception_orders}.`)}
               </p>
-              {#each run.cases as c}<button
-                  class="row"
-                  onclick={() => guard(() => openCase(c.case_id))}
-                >
-                  <b>{c.order_ref}</b><span>
-                    {reason[c.reason_codes[0]]}
-                  </span><ChevronRight size={15} />
-                </button>{/each}
-              <div class="tools">
-                <button onclick={() => guard(dashboard)}>
-                  Сводка
-                </button>{#if sess?.role !== "viewer"}<button
-                    onclick={() => guard(() => saveCmd("personal"))}
+              {#if finished}
+                {#if run.cases.length}<h4>Заказы для проверки</h4>{/if}
+                {#each run.cases as c}<button
+                    class="row"
+                    onclick={() => guard(() => openCase(c.case_id))}
                   >
-                    Сохранить команду
-                  </button>{#if sess.role === "owner"}<button
-                      onclick={() => guard(() => saveCmd("shared"))}
+                    <b>{c.order_ref}</b><span>
+                      {reason[c.reason_codes[0]] || "Проверить заказ"}
+                    </span><ChevronRight size={15} />
+                  </button>{/each}
+                <div class="tools">
+                  <button onclick={() => guard(dashboard)}>
+                    Открыть сводку
+                  </button>{#if sess?.role !== "viewer"}<button
+                      onclick={() => guard(() => saveCmd("personal"))}
                     >
-                      Общая команда
-                    </button>{/if}{/if}
-              </div>
+                      Сохранить команду
+                    </button>{#if sess.role === "owner"}<button
+                        onclick={() => guard(() => saveCmd("shared"))}
+                      >
+                        Сохранить для команды
+                      </button>{/if}{/if}
+                </div>
+              {/if}
             </div>{/if}
-          {#if item}<article>
+          {#if item && !intent}<article>
               <button
                 class="link"
                 onclick={() => {
@@ -549,13 +542,19 @@
                   extra = "";
                 }}
               >
-                ← К списку
+                ← К результатам разбора
               </button>
               <h3>Заказ {item.order_ref}</h3>
               <p>{reason[item.reason_codes[0]] || "Состояние согласовано"}</p>
               {#each item.facts as f}<div class="fact">
-                  <b>{f.source}</b>
-                  {f.amount_minor ? rub(f.amount_minor) : f.fact_code}
+                  <b>
+                    {{ orders: "Заказы", payments: "Платежи", stock: "Склад" }[
+                      f.source
+                    ] || f.source}
+                  </b>
+                  {f.amount_minor != null
+                    ? rub(f.amount_minor)
+                    : action[f.fact_code] || f.fact_code}
                   <small>
                     {new Date(f.checked_at).toLocaleTimeString("ru")}
                   </small>
@@ -599,9 +598,13 @@
                   ).toLocaleTimeString("ru")}
                 </small>{/if}
               <p>
-                {intent.preview?.order_ref} · {action[
-                  intent.preview?.type || intent.type
-                ] || "Операция"}
+                Заказ {intent.preview?.order_ref || item?.order_ref} · {{
+                  REFUND: "Возврат",
+                  FIX_ORDER: "Исправление статуса",
+                  ISSUE_PAYMENT: "Платёжная ссылка",
+                  ISSUE_INVOICE: "Счёт",
+                  SEND_MESSAGE: "Отправка сообщения",
+                }[intent.preview?.type || intent.type] || "Операция"}
                 {intent.preview?.amount_minor
                   ? rub(intent.preview.amount_minor)
                   : ""}
@@ -609,14 +612,19 @@
               {#if intent.provider_state === "pending" && ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type)}<p>
                   Ссылка готова. Оплата ожидается.
                 </p>{/if}{#if intent.delivery_state}<p>
-                  Доставка · {intent.delivery_state}
-                </p>{/if}{#if intent.intent_state === "PREPARED"}{#if approver(intent)}<button
+                  Доставка · {{
+                    DELIVERED: "доставлено",
+                    PENDING: "ожидается",
+                    FAILED: "не удалось доставить",
+                  }[intent.delivery_state] || intent.delivery_state}
+                </p>{/if}{#if intent.intent_state === "PREPARED"}{#if approver(intent)}<Button
                     class="dark"
                     disabled={busy}
                     onclick={() => guard(() => decide("approve"))}
                   >
-                    Подтвердить
-                  </button>{:else}<p>Требуется владелец магазина</p>
+                    {approveLabel[intent.preview?.type || intent.type] ||
+                      "Подтвердить операцию"}
+                  </Button>{:else}<p>Требуется владелец магазина</p>
                   <button
                     onclick={() =>
                       guard(async () => {
@@ -647,14 +655,31 @@
                   >
                     Подготовить отправку ссылки
                   </button>{/if}{/if}
+              {#if run}<button
+                  class="link"
+                  onclick={() => {
+                    item = null;
+                    intent = null;
+                    extra = "";
+                    replaceState("/?run=" + encodeURIComponent(run.run_id), {});
+                  }}
+                >
+                  Вернуться к заказам
+                </button>{/if}
             </article>{/if}
           {#if extra === "dashboard" && summary}<Dashboard
               value={summary}
+              reasons={reason}
+              onsave={() => guard(() => saveCmd("personal"))}
               {run}
               role={sess.role}
               oncase={(id) => guard(() => openCase(id))}
               onchange={dashboard}
-            />{:else if extra}<p role="status">{extra}</p>{/if}{/if}
+            />{:else if extra}<p role="status">{extra}</p>{/if}{#if notice}<p
+              role="status"
+            >
+              {notice}
+            </p>{/if}{/if}
         {#if screen === "home"}<div class="suggest">
             {#each [[Layers, "Разобрать заказы"], [Activity, "Сводка магазина"], [RotateCcw, "Проверить возвраты"]] as opt}{@const OptIcon =
                 opt[0]}<button onclick={() => guard(() => ask(opt[1]))}>
