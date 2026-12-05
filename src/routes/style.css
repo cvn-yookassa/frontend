@@ -517,3 +517,117 @@ button.send:hover {
   background: var(--accent);
   color: white;
 }
+
+.shell {
+  --rail-width: 62px;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+}
+.shell.expanded {
+  --rail-width: 212px;
+}
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 8px;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+.rail button {
+  width: 100%;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.rail button:hover {
+  background: var(--soft);
+}
+.rail button span {
+  display: none;
+}
+.expanded .rail button {
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+.expanded .rail button span {
+  display: inline;
+}
+.rail .rail-brand {
+  margin-bottom: 17px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.rail-bottom {
+  margin-top: auto;
+  display: grid;
+  gap: 4px;
+  padding-top: 18px;
+}
+.rail-bottom .demo {
+  justify-self: start;
+  margin-left: 12px;
+}
+.desk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.scroll-area {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.scroll-area main {
+  margin-bottom: 32px;
+}
+.desk > .composer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(706px, calc(100% - 36px));
+  margin: 8px auto max(18px, env(safe-area-inset-bottom));
+  padding: 12px;
+  flex: none;
+  border-radius: 14px;
+}
+.desk > .composer textarea {
+  height: 1.5em;
+  min-width: 0;
+  flex: 1;
+  resize: none;
+  line-height: 1.5;
+}
+.composer .send {
+  flex: none;
+}
+@media (max-width: 600px) {
+  .shell,
+  .shell.expanded {
+    --rail-width: 48px;
+  }
+  .rail {
+    padding: 8px 3px;
+  }
+  .shell.expanded .rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 2;
+    width: min(212px, 80vw);
+    box-shadow: 6px 0 20px #0001;
+  }
+  .desk {
+    grid-column: 2;
+  }
+  .desk > .composer {
+    width: calc(100% - 20px);
+    margin-bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 5px;
+  }
+}

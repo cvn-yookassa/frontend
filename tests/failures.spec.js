@@ -19,7 +19,7 @@ test("неполный источник, смена контекста и поз
   await other.goto("/");
   await other.getByRole("button", { name: "Аккаунт", exact: true }).click();
   await other.getByLabel("Магазин", { exact: true }).selectOption("beta");
-  await expect(page.locator(".shop")).toContainText("Beta");
+  await expect(page.getByRole("navigation").getByRole("button", { name: /Beta/ })).toBeVisible();
   const late = await page.request.post("/v1/commands", {
     headers: {
       "X-Session-Epoch": String(old.session_epoch),

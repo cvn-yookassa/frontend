@@ -38,6 +38,7 @@
   import Admin from "../lib/Admin.svelte";
   import "@fontsource-variable/inter";
   import "./style.css";
+  let expanded = $state(false);
   let sess = $state(null),
     screen = $state("home"),
     panel = $state(""),
@@ -399,292 +400,323 @@
     }
   }}
 />
-<header>
-  <div class="brand">
+<div class="shell" class:expanded>
+  <nav class="rail" aria-label="Навигация кабинета">
     <button
-      class="icon"
+      class="rail-toggle"
+      aria-label={expanded ? "Свернуть панель" : "Раскрыть панель"}
+      aria-expanded={expanded}
+      onclick={() => (expanded = !expanded)}
+      title={expanded ? "Свернуть панель" : "Раскрыть панель"}
+    >
+      <PanelLeft size={19} /><span>Свернуть панель</span>
+    </button>
+    <button
+      class="rail-brand"
+      aria-label="OrderRescue"
+      onclick={reset}
+      title="OrderRescue"
+    >
+      <b class="mark"><Layers size={17} /></b><span>OrderRescue</span>
+    </button>
+    <button aria-label="Новый диалог" onclick={reset} title="Новый диалог">
+      <SquarePen size={18} /><span>Новый диалог</span>
+    </button>
+    <button
       aria-label="История диалогов"
       onclick={() => (panel = "history")}
+      title="История диалогов"
     >
-      <PanelLeft size={18} />
-    </button><button class="wordmark" onclick={reset}>
-      <span class="mark"><Layers size={17} /></span>OrderRescue
-    </button><span class="slash">/</span><span class="workspace">Кабинет</span>
-  </div>
-  <div class="account">
-    {#if demo}<small class="demo"><i></i> Демо</small>{/if}<button
-      class="shop"
-      disabled={!sess}
-      onclick={() => (panel = "account")}
-    >
-      <Store size={14} />{storeName}<ChevronDown size={13} />
-    </button><button
-      class="avatar"
-      aria-label="Аккаунт"
-      disabled={!sess}
-      onclick={() => (panel = "account")}
-    >
-      <UserRound size={16} />
+      <Clock3 size={18} /><span>История диалогов</span>
     </button>
-  </div>
-</header>
-<main class:conversation={screen === "chat"}>
-  {#if screen === "login"}<h1>Вход в кабинет</h1>
-    <a href="/auth/login">Войти через Keycloak</a>{#each personas as p}<form
-        method="post"
-        action="/auth/demo/start"
+    <div class="rail-bottom">
+      {#if demo && expanded}<small class="demo"><i></i> Демо</small>{/if}
+      <button
+        aria-label={storeName}
+        disabled={!sess}
+        onclick={() => (panel = "account")}
+        title={storeName}
       >
-        <input type="hidden" name="csrf_token" value={csrf} /><input
-          type="hidden"
-          name="persona_key"
-          value={p.persona_key}
-        /><button>{p.label} · {roles[p.role]}</button>
-      </form>{/each}
-  {:else if screen === "home"}
-    <section class="welcome">
-      <div class="signal" aria-hidden="true">
-        {#each [12, 22, 35, 48, 39, 26, 16] as h}<i style:height={h + "px"}
-          ></i>{/each}
-      </div>
-      <h1>Что проверим сегодня?</h1>
-      <p class="snapshot">
-        {storeName} <span>·</span>
-        {#if summary}{summary.totals.checked_orders} заказа проверено
-          <span>·</span>
-          {summary.totals.exception_orders} требуют внимания{:else if demo}{sess?.active_tenant ===
-          "beta"
-            ? "2 заказа · 1 требует внимания"
-            : "4 заказа · 3 требуют внимания"}{:else}Обзор заказов{/if}
-      </p>
-    </section>
-  {/if}
-  {#if screen === "chat"}<div class="chathead">
-      <button class="link" onclick={reset}>Кабинет</button><ChevronRight
-        size={13}
-      />Диалог
+        <Store size={18} /><span>{storeName}</span>
+      </button>
+      <button
+        aria-label="Аккаунт"
+        disabled={!sess}
+        onclick={() => (panel = "account")}
+        title="Аккаунт"
+      >
+        <UserRound size={18} /><span>Аккаунт</span>
+      </button>
     </div>
-    <h2>{title}</h2>
-    <Accordion>
-      <AccordionItem value="trace">
-        <AccordionHeader>
-          <AccordionTrigger class="trace">
-            <Activity size={15} /> Ход разбора <ChevronDown size={13} />
-          </AccordionTrigger>
-        </AccordionHeader><AccordionPanel>
-          <div class="logs">
-            {#each activity as step}<div>
-                ↳ {step}()
-              </div>{/each}{#each run?.source_coverage || [] as c}<div>
-                {c.source} / {c.status} / {c.checked_at}
-              </div>{/each}
+  </nav>
+  <div class="desk">
+    <div class="scroll-area">
+      <main class:conversation={screen === "chat"}>
+        {#if screen === "login"}<h1>Вход в кабинет</h1>
+          <a href="/auth/login">
+            Войти через Keycloak
+          </a>{#each personas as p}<form
+              method="post"
+              action="/auth/demo/start"
+            >
+              <input type="hidden" name="csrf_token" value={csrf} /><input
+                type="hidden"
+                name="persona_key"
+                value={p.persona_key}
+              /><button>{p.label} · {roles[p.role]}</button>
+            </form>{/each}
+        {:else if screen === "home"}
+          <section class="welcome">
+            <div class="signal" aria-hidden="true">
+              {#each [12, 22, 35, 48, 39, 26, 16] as h}<i
+                  style:height={h + "px"}
+                ></i>{/each}
+            </div>
+            <h1>Что проверим сегодня?</h1>
+            <p class="snapshot">
+              {storeName} <span>·</span>
+              {#if summary}{summary.totals.checked_orders} заказа проверено
+                <span>·</span>
+                {summary.totals.exception_orders} требуют внимания{:else if demo}{sess?.active_tenant ===
+                "beta"
+                  ? "2 заказа · 1 требует внимания"
+                  : "4 заказа · 3 требуют внимания"}{:else}Обзор заказов{/if}
+            </p>
+          </section>
+        {/if}
+        {#if screen === "chat"}<div class="chathead">
+            <button class="link" onclick={reset}>Кабинет</button><ChevronRight
+              size={13}
+            />Диалог
           </div>
-        </AccordionPanel>
-      </AccordionItem>
-    </Accordion>
-    {#if busy}<p role="status">Проверяем состояние…</p>{/if}
-    {#if run && !item && !intent && !busy}<div class="answer">
-        <h3>
-          {run.run_state === "PARTIAL"
-            ? "Частичный результат"
-            : "Разбор завершён"}
-        </h3>
-        <p>
-          {run.totals.checked_orders} проверено · {run.totals.exception_orders} требуют
-          внимания
-        </p>
-        {#each run.cases as c}<button
-            class="row"
-            onclick={() => guard(() => openCase(c.case_id))}
-          >
-            <b>{c.order_ref}</b><span>
-              {reason[c.reason_codes[0]]}
-            </span><ChevronRight size={15} />
-          </button>{/each}
-        <div class="tools">
-          <button onclick={() => guard(dashboard)}>
-            Сводка
-          </button>{#if sess?.role !== "viewer"}<button
-              onclick={() => guard(() => saveCmd("personal"))}
-            >
-              Сохранить команду
-            </button>{#if sess.role === "owner"}<button
-                onclick={() => guard(() => saveCmd("shared"))}
+          <h2>{title}</h2>
+          <Accordion>
+            <AccordionItem value="trace">
+              <AccordionHeader>
+                <AccordionTrigger class="trace">
+                  <Activity size={15} /> Ход разбора <ChevronDown size={13} />
+                </AccordionTrigger>
+              </AccordionHeader><AccordionPanel>
+                <div class="logs">
+                  {#each activity as step}<div>
+                      ↳ {step}()
+                    </div>{/each}{#each run?.source_coverage || [] as c}<div>
+                      {c.source} / {c.status} / {c.checked_at}
+                    </div>{/each}
+                </div>
+              </AccordionPanel>
+            </AccordionItem>
+          </Accordion>
+          {#if busy}<p role="status">Проверяем состояние…</p>{/if}
+          {#if run && !item && !intent && !busy}<div class="answer">
+              <h3>
+                {run.run_state === "PARTIAL"
+                  ? "Частичный результат"
+                  : "Разбор завершён"}
+              </h3>
+              <p>
+                {run.totals.checked_orders} проверено · {run.totals
+                  .exception_orders} требуют внимания
+              </p>
+              {#each run.cases as c}<button
+                  class="row"
+                  onclick={() => guard(() => openCase(c.case_id))}
+                >
+                  <b>{c.order_ref}</b><span>
+                    {reason[c.reason_codes[0]]}
+                  </span><ChevronRight size={15} />
+                </button>{/each}
+              <div class="tools">
+                <button onclick={() => guard(dashboard)}>
+                  Сводка
+                </button>{#if sess?.role !== "viewer"}<button
+                    onclick={() => guard(() => saveCmd("personal"))}
+                  >
+                    Сохранить команду
+                  </button>{#if sess.role === "owner"}<button
+                      onclick={() => guard(() => saveCmd("shared"))}
+                    >
+                      Общая команда
+                    </button>{/if}{/if}
+              </div>
+            </div>{/if}
+          {#if item}<article>
+              <button
+                class="link"
+                onclick={() => {
+                  item = null;
+                  intent = null;
+                  extra = "";
+                }}
               >
-                Общая команда
-              </button>{/if}{/if}
-        </div>
-      </div>{/if}
-    {#if item}<article>
+                ← К списку
+              </button>
+              <h3>Заказ {item.order_ref}</h3>
+              <p>{reason[item.reason_codes[0]] || "Состояние согласовано"}</p>
+              {#each item.facts as f}<div class="fact">
+                  <b>{f.source}</b>
+                  {f.amount_minor ? rub(f.amount_minor) : f.fact_code}
+                  <small>
+                    {new Date(f.checked_at).toLocaleTimeString("ru")}
+                  </small>
+                </div>{/each}{#if item.subject?.customer.state === "masked"}<p>
+                  {item.subject.customer.value} · {item.subject.phone.value}
+                </p>{/if}
+              {#if !intent}{#if item.possible_actions.includes("REFUND")}<label>
+                    <input type="checkbox" bind:checked={full} /> Полный возврат
+                  </label><label>
+                    Сумма возврата, ₽<input
+                      type="number"
+                      min="0.01"
+                      step=".01"
+                      disabled={full}
+                      bind:value={amount}
+                    />
+                  </label>{/if}{#each item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<button
+                    onclick={() => guard(() => prepare(a))}
+                  >
+                    {action[a]}
+                  </button>{/each}{/if}
+              {#if item.flow_path}<div class="logs">
+                  {item.flow_path.join(" → ")} · {item.flow_outcome}
+                </div>{/if}{#if run}<button
+                  class="link"
+                  onclick={() => guard(evidence)}
+                >
+                  История заказа
+                </button>{/if}
+            </article>{/if}
+          {#if intent}<article aria-live="polite">
+              {#if intent.ui && !supported(intent.ui)}<p>
+                  Получена новая версия карточки. Доступны проверенные факты.
+                </p>{/if}
+              <h3>
+                {stateLabels[intent.intent_state] || "Состояние операции"}
+              </h3>
+              {#if intent.intent_state === "PREPARED" && intent.expires_at}<small>
+                  Действительно до {new Date(
+                    intent.expires_at,
+                  ).toLocaleTimeString("ru")}
+                </small>{/if}
+              <p>
+                {intent.preview?.order_ref} · {action[
+                  intent.preview?.type || intent.type
+                ] || "Операция"}
+                {intent.preview?.amount_minor
+                  ? rub(intent.preview.amount_minor)
+                  : ""}
+              </p>
+              {#if intent.provider_state === "pending" && ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type)}<p>
+                  Ссылка готова. Оплата ожидается.
+                </p>{/if}{#if intent.delivery_state}<p>
+                  Доставка · {intent.delivery_state}
+                </p>{/if}{#if intent.intent_state === "PREPARED"}{#if approver(intent)}<button
+                    class="dark"
+                    disabled={busy}
+                    onclick={() => guard(() => decide("approve"))}
+                  >
+                    Подтвердить
+                  </button>{:else}<p>Требуется владелец магазина</p>
+                  <button
+                    onclick={() =>
+                      guard(async () => {
+                        await navigator.clipboard.writeText(
+                          location.origin + "/?intent=" + intent.intent_id,
+                        );
+                        extra = "Ссылка скопирована";
+                      })}
+                  >
+                    Скопировать ссылку владельцу
+                  </button>{/if}{#if sess?.role !== "viewer"}<button
+                    onclick={() => guard(() => decide("reject"))}
+                  >
+                    Отклонить
+                  </button>{/if}
+              {:else if intent.intent_state === "UNKNOWN" || intent.intent_state === "SUBMITTED"}<button
+                  disabled={busy}
+                  onclick={() => guard(() => decide("reconcile"))}
+                >
+                  Сверить исход
+                </button>
+              {:else if intent.intent_state === "SUCCEEDED" && item}<button
+                  onclick={() => guard(receipt)}
+                >
+                  Проверить чек
+                </button>{#if ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type) && sess.role !== "viewer"}<button
+                    onclick={() => guard(() => prepare("SEND_MESSAGE"))}
+                  >
+                    Подготовить отправку ссылки
+                  </button>{/if}{/if}
+            </article>{/if}
+          {#if extra === "dashboard" && summary}<Dashboard
+              value={summary}
+              {run}
+              role={sess.role}
+              oncase={(id) => guard(() => openCase(id))}
+              onchange={dashboard}
+            />{:else if extra}<p role="status">{extra}</p>{/if}{/if}
+        {#if screen === "home"}<div class="suggest">
+            {#each [[Layers, "Разобрать заказы"], [Activity, "Сводка магазина"], [RotateCcw, "Проверить возвраты"]] as opt}{@const OptIcon =
+                opt[0]}<button onclick={() => guard(() => ask(opt[1]))}>
+                <OptIcon size={14} />{opt[1]}
+              </button>{/each}
+          </div>
+          <section class="recent">
+            <div class="sectionhead">
+              <h3>Последние диалоги</h3>
+              <button class="link" onclick={() => (panel = "history")}>
+                Все <ArrowUpRight size={13} />
+              </button>
+            </div>
+            {#each history.slice(0, 3) as chat}<button
+                class="row"
+                onclick={() => guard(() => openRun(chat.id, chat.name))}
+              >
+                <MessageSquare size={17} /><strong>{chat.name}</strong><small>
+                  {chat.time}
+                </small><ChevronRight size={14} />
+              </button>{:else}<p class="empty">
+                <MessageSquare size={17} /> Здесь появятся ваши разборы заказов
+              </p>{/each}{#each commands as c}<button
+                onclick={() =>
+                  guard(() => ask("Ежедневный разбор", c.command_id))}
+              >
+                Ежедневный разбор
+              </button>{/each}
+          </section>{/if}
+        {#if error}<p role="alert" class="error">{error}</p>{/if}
+      </main>
+    </div>
+    {#if screen !== "login"}<form
+        class="composer"
+        onsubmit={(e) => {
+          e.preventDefault();
+          guard(() => ask());
+        }}
+      >
+        <textarea
+          rows="1"
+          aria-label="Сообщение"
+          placeholder="Спросите о заказах, оплатах и возвратах…"
+          bind:value={input}
+          onkeydown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+              e.preventDefault();
+              guard(() => ask());
+            }
+          }}></textarea>
+
         <button
-          class="link"
-          onclick={() => {
-            item = null;
-            intent = null;
-            extra = "";
-          }}
-        >
-          ← К списку
-        </button>
-        <h3>Заказ {item.order_ref}</h3>
-        <p>{reason[item.reason_codes[0]] || "Состояние согласовано"}</p>
-        {#each item.facts as f}<div class="fact">
-            <b>{f.source}</b>
-            {f.amount_minor ? rub(f.amount_minor) : f.fact_code}
-            <small>{new Date(f.checked_at).toLocaleTimeString("ru")}</small>
-          </div>{/each}{#if item.subject?.customer.state === "masked"}<p>
-            {item.subject.customer.value} · {item.subject.phone.value}
-          </p>{/if}
-        {#if !intent}{#if item.possible_actions.includes("REFUND")}<label>
-              <input type="checkbox" bind:checked={full} /> Полный возврат
-            </label><label>
-              Сумма возврата, ₽<input
-                type="number"
-                min="0.01"
-                step=".01"
-                disabled={full}
-                bind:value={amount}
-              />
-            </label>{/if}{#each item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<button
-              onclick={() => guard(() => prepare(a))}
-            >
-              {action[a]}
-            </button>{/each}{/if}
-        {#if item.flow_path}<div class="logs">
-            {item.flow_path.join(" → ")} · {item.flow_outcome}
-          </div>{/if}{#if run}<button
-            class="link"
-            onclick={() => guard(evidence)}
-          >
-            История заказа
-          </button>{/if}
-      </article>{/if}
-    {#if intent}<article aria-live="polite">
-        {#if intent.ui && !supported(intent.ui)}<p>
-            Получена новая версия карточки. Доступны проверенные факты.
-          </p>{/if}
-        <h3>{stateLabels[intent.intent_state] || "Состояние операции"}</h3>
-        {#if intent.intent_state === "PREPARED" && intent.expires_at}<small>
-            Действительно до {new Date(intent.expires_at).toLocaleTimeString(
-              "ru",
-            )}
-          </small>{/if}
-        <p>
-          {intent.preview?.order_ref} · {action[
-            intent.preview?.type || intent.type
-          ] || "Операция"}
-          {intent.preview?.amount_minor ? rub(intent.preview.amount_minor) : ""}
-        </p>
-        {#if intent.provider_state === "pending" && ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type)}<p>
-            Ссылка готова. Оплата ожидается.
-          </p>{/if}{#if intent.delivery_state}<p>
-            Доставка · {intent.delivery_state}
-          </p>{/if}{#if intent.intent_state === "PREPARED"}{#if approver(intent)}<button
-              class="dark"
-              disabled={busy}
-              onclick={() => guard(() => decide("approve"))}
-            >
-              Подтвердить
-            </button>{:else}<p>Требуется владелец магазина</p>
-            <button
-              onclick={() =>
-                guard(async () => {
-                  await navigator.clipboard.writeText(
-                    location.origin + "/?intent=" + intent.intent_id,
-                  );
-                  extra = "Ссылка скопирована";
-                })}
-            >
-              Скопировать ссылку владельцу
-            </button>{/if}{#if sess?.role !== "viewer"}<button
-              onclick={() => guard(() => decide("reject"))}
-            >
-              Отклонить
-            </button>{/if}
-        {:else if intent.intent_state === "UNKNOWN" || intent.intent_state === "SUBMITTED"}<button
-            disabled={busy}
-            onclick={() => guard(() => decide("reconcile"))}
-          >
-            Сверить исход
-          </button>
-        {:else if intent.intent_state === "SUCCEEDED" && item}<button
-            onclick={() => guard(receipt)}
-          >
-            Проверить чек
-          </button>{#if ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type) && sess.role !== "viewer"}<button
-              onclick={() => guard(() => prepare("SEND_MESSAGE"))}
-            >
-              Подготовить отправку ссылки
-            </button>{/if}{/if}
-      </article>{/if}
-    {#if extra === "dashboard" && summary}<Dashboard
-        value={summary}
-        {run}
-        role={sess.role}
-        oncase={(id) => guard(() => openCase(id))}
-        onchange={dashboard}
-      />{:else if extra}<p role="status">{extra}</p>{/if}{/if}
-  {#if screen !== "login"}<form
-      class="composer"
-      onsubmit={(e) => {
-        e.preventDefault();
-        guard(() => ask());
-      }}
-    >
-      <textarea
-        aria-label="Сообщение"
-        placeholder="Спросите о заказах, оплатах и возвратах…"
-        bind:value={input}
-        onkeydown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            guard(() => ask());
-          }
-        }}></textarea>
-      <div class="composebar">
-        <span><span class="dot"></span> Ассистент магазина</span><button
           class="send"
           aria-label="Отправить"
           disabled={!input.trim() || busy}
         >
           <ArrowUp size={19} />
         </button>
-      </div>
-    </form>
-    {#if screen === "home"}<div class="suggest">
-        {#each [[Layers, "Разобрать заказы"], [Activity, "Сводка магазина"], [RotateCcw, "Проверить возвраты"]] as opt}{@const OptIcon =
-            opt[0]}<button onclick={() => guard(() => ask(opt[1]))}>
-            <OptIcon size={14} />{opt[1]}
-          </button>{/each}
-      </div>
-      <section class="recent">
-        <div class="sectionhead">
-          <h3>Последние диалоги</h3>
-          <button class="link" onclick={() => (panel = "history")}>
-            Все <ArrowUpRight size={13} />
-          </button>
-        </div>
-        {#each history.slice(0, 3) as chat}<button
-            class="row"
-            onclick={() => guard(() => openRun(chat.id, chat.name))}
-          >
-            <MessageSquare size={17} /><strong>{chat.name}</strong><small>
-              {chat.time}
-            </small><ChevronRight size={14} />
-          </button>{:else}<p class="empty">
-            <MessageSquare size={17} /> Здесь появятся ваши разборы заказов
-          </p>{/each}{#each commands as c}<button
-            onclick={() => guard(() => ask("Ежедневный разбор", c.command_id))}
-          >
-            Ежедневный разбор
-          </button>{/each}
-      </section>{/if}{/if}
-  {#if error}<p role="alert" class="error">{error}</p>{/if}
-</main>
-<footer>
-  <span><i></i>{demo ? "Тестовые данные" : "Рабочий кабинет"}</span><span>
-    OrderRescue
-  </span>
-</footer>
+      </form>
+    {/if}
+  </div>
+</div>
 {#if panel}<dialog
     bind:this={dialog}
     aria-label={panel === "history" ? "История диалогов" : "Настройки кабинета"}
