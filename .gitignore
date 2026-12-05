@@ -1,5 +1,7 @@
 node_modules/
 .svelte-kit/
+.svelte-kit-test/
+.svelte-kit-dev/
 build/
 .env
 .sync/

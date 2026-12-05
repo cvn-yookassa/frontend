@@ -8,7 +8,7 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:5227",
   },
   webServer: {
-    command: "npm run preview -- --host 127.0.0.1 --port 5227 --strictPort --bypass-lock",
+    command: "npm run preview -- --host 127.0.0.1 --port 5227 --mode acceptance --strictPort",
     url: "http://127.0.0.1:5227/v1/session",
     timeout: 90000,
   },
