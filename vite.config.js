@@ -1,20 +1,25 @@
-import config from "./kit.config.js";
+import kitConfig from "./kit.config.js";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig, loadEnv } from "vite";
 import { mockPlugin } from "./mock/server.js";
 export default defineConfig(({ mode, command, isPreview }) => {
   const env = loadEnv(mode, process.cwd());
-  const outDir = mode === "acceptance" ? ".svelte-kit-test" : command === "serve" && !isPreview ? ".svelte-kit-dev" : ".svelte-kit";
+  const acceptance = mode === "acceptance";
+  const development = command === "serve" && !isPreview;
+  const backend = development ? env.VITE_BFF_ORIGIN : undefined;
+  const demo = acceptance || (development && !backend && env.VITE_API_MODE !== "live");
+  const outDir = acceptance ? ".svelte-kit-test" : development ? ".svelte-kit-dev" : ".svelte-kit";
   return {
     plugins: [
-      sveltekit({ ...config, outDir }),
-      ...(env.VITE_API_MODE === "live" ? [] : [mockPlugin()]),
+      sveltekit({ ...kitConfig(mode), outDir }),
+      ...(demo ? [mockPlugin()] : []),
     ],
+    define: { "import.meta.env.VITE_API_MODE": JSON.stringify(demo ? "demo" : "live") },
     server: {
       watch: { ignored: ["**/.sync/**", "**/.svelte-kit-test/**", "**/.svelte-kit/**"] },
-      proxy: env.VITE_BFF_ORIGIN
+      proxy: backend
         ? Object.fromEntries(
-            ["/auth", "/v1", "/idp"].map((k) => [k, env.VITE_BFF_ORIGIN]),
+            ["/auth", "/v1", "/idp"].map((path) => [path, backend]),
           )
         : {},
     },

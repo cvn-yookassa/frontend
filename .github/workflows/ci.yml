@@ -1,0 +1,59 @@
+name: Frontend CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['frontend-test-*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.14.0'
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-contracts.mjs
+      - name: Verify generated API types
+        run: |
+          npm run types
+          git diff --exit-code -- src/lib/contracts.d.ts
+      - run: npx playwright install --with-deps --no-shell chromium
+      - name: Browser acceptance against the HTTP double
+        run: npm test
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+      - name: Build and verify the live image
+        run: |
+          docker build --tag orderrescue-frontend:ci .
+          node scripts/check-image.mjs orderrescue-frontend:ci --browser
+
+  publish:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/frontend-test-'))
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Publish immutable image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          ref="$image:sha-$GITHUB_SHA"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$ref" .
+          docker push "$ref"
+          digest="$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'Image for deploy\n\n%s@%s\n' "$image" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,12 @@
+*
+!package.json
+!package-lock.json
+!vite.config.js
+!kit.config.js
+!Caddyfile
+!src/
+!src/**
+!static/
+!static/**
+!mock/
+!mock/**

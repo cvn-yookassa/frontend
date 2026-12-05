@@ -4,7 +4,7 @@
   import "@xyflow/svelte/dist/style.css";
   import { onMount } from "svelte";
   import { request } from "./api";
-  import fixtures from "./fixtures.json";
+  import { defaultTriage } from "./default-triage.js";
   import FitGraph from "./FitGraph.svelte";
   let canvas = $state();
   import FlowNode from "./FlowNode.svelte";
@@ -16,8 +16,6 @@
       condition: FlowNode,
       response: FlowNode,
     };
-  const base = fixtures.http_examples.find((x) => x.id === "flow_draft").request
-    .definition;
   let nodes = $state([]),
     edges = $state([]),
     entry = $state("start"),
@@ -59,7 +57,7 @@
     try {
       const result = await request(url),
         version = result.draft || result.published,
-        graph = version?.definition || base;
+        graph = version?.definition || defaultTriage;
       entry = graph.entry;
       selected = entry;
       nodes = graph.nodes.map((n, i) => {
