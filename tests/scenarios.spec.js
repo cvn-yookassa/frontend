@@ -1,0 +1,84 @@
+import { test, expect } from "@playwright/test";
+
+test("A19 — менеджер проверяет границы суммы и остаток после возврата", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Разобрать заказы", exact: true })
+    .click();
+  await page.getByRole("button", { name: /A19/ }).click();
+  const amount = page.getByLabel("Сумма возврата, ₽"),
+    prepare = page.getByRole("button", { name: /Подготовить возврат/ });
+  await amount.fill("5000");
+  await expect(prepare).toBeDisabled();
+  await page.getByLabel("Полный возврат").check();
+  await expect(amount).toBeDisabled();
+  await expect(prepare).toContainText(/4\s?290/);
+  await page.getByLabel("Полный возврат").uncheck();
+  await amount.fill("1500");
+  await expect(prepare).toContainText(/1\s?500/);
+  await prepare.click();
+  await page.getByRole("button", { name: "Подтвердить возврат" }).click();
+  await expect(page.getByText(/Остаток к возврату/)).toContainText(/2\s?790/);
+  await page.getByRole("button", { name: "Проверить чек" }).click();
+  await expect(page.getByText(/Чек · зарегистрирован/)).toBeVisible();
+});
+
+test("Пустой период, неоднозначный запрос и просмотр результата после перезагрузки", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "Сообщение" });
+  await input.fill("Привет");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Уточните");
+  await input.fill("Разобрать заказы за вчера");
+  await input.press("Enter");
+  await expect(
+    page.getByText("За выбранный период заказов нет."),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByText("За выбранный период заказов нет."),
+  ).toBeVisible();
+});
+
+test("Граф — конфликт черновиков двух вкладок сохраняет локальные правки", async ({
+  page,
+  context,
+}) => {
+  const base = await page.request.get("/auth/demo-accounts");
+  await page.request.post("/auth/demo/start", {
+    form: {
+      csrf_token: base.headers()["x-csrf-token"],
+      persona_key: "beta-owner",
+    },
+  });
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await tab.goto("/");
+    for (const name of [
+      "Аккаунт",
+      "Настройки магазина",
+      "Настроить интеграции",
+      "Граф",
+    ])
+      await tab.getByRole("button", { name, exact: true }).click();
+    await tab.getByLabel("Редактируемый узел").waitFor();
+  }
+  await page.getByRole("button", { name: "Сохранить черновик графа" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Черновик сохранён" }),
+  ).toBeVisible();
+  await other.getByText("Добавить узел", { exact: true }).click();
+  await other.getByRole("button", { name: "Добавить · Ответ" }).click();
+  const local = await other.getByLabel("Редактируемый узел").inputValue();
+  await other.getByRole("button", { name: "Сохранить черновик графа" }).click();
+  await expect(other.getByRole("status")).toContainText("Версия изменилась");
+  await expect(other.getByLabel("Редактируемый узел")).toHaveValue(local);
+  await other
+    .getByRole("button", { name: "Загрузить сохранённую версию" })
+    .click();
+  await expect(other.getByLabel("Редактируемый узел")).toHaveValue("start");
+});

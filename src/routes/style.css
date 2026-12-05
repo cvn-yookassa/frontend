@@ -1009,3 +1009,52 @@ dialog select,
     padding: var(--space-4);
   }
 }
+
+.refund-summary {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--soft);
+  border-radius: var(--radius);
+}
+.refund-summary span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.audit-history small {
+  display: block;
+}
+.conversation .fact {
+  display: grid;
+  grid-template-columns: minmax(50px, 0.6fr) minmax(0, 1.6fr) auto;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-3);
+}
+@media (max-width: 600px) {
+  .conversation .fact {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .conversation .fact span {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .conversation .fact small {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+@media (min-width: 800px) {
+  dialog:has(.canvas) {
+    width: min(800px, 85vw);
+  }
+}
+.refund-summary span {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+}

@@ -16,11 +16,21 @@ test("Alpha: история, инструменты, исправление и �
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole('button',{name:'Все',exact:true}).click();await expect(page.getByRole('dialog').getByText('Сверка платёжных статусов')).toBeVisible();await page.getByRole('button',{name:'Закрыть',exact:true}).click();
-  await page.getByRole("button", { name: "Разобрать заказы", exact: true }).click();
-  await expect(page.getByText("В работе", {exact:true}).first()).toBeVisible();
-  await expect(page.getByText("stock_get", {exact:true})).toBeVisible();
-  await expect(page.getByRole("heading",{name:"Разбор завершён"})).toBeVisible();
+  await page.getByRole("button", { name: "Все", exact: true }).click();
+  await expect(
+    page.getByRole("dialog").getByText("Сверка платёжных статусов"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Разобрать заказы", exact: true })
+    .click();
+  await expect(
+    page.getByText("В работе", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText("stock_get", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Разбор завершён" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /A18/ }).click();
   await page.getByRole("button", { name: "Исправить статус" }).click();
   await page.getByRole("button", { name: /^Подтвердить / }).click();
@@ -38,31 +48,116 @@ test("B31: менеджер передаёт владельцу", async ({ page 
   await page.getByRole("button", { name: /B31/ }).click();
   await page.getByRole("button", { name: "Подготовить возврат" }).click();
   await expect(page.getByText("Требуется владелец магазина")).toBeVisible();
-  const handoff = page.url();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page
+    .getByRole("button", { name: /Скопировать ссылку владельцу/ })
+    .click();
+  const handoff = await page.evaluate(() => navigator.clipboard.readText());
+  expect(handoff).toBe(page.url());
+
   await persona(page, "beta-owner");
   await page.goto(handoff);
   await page.getByRole("button", { name: /^Подтвердить / }).click();
   await expect(page.getByRole("heading", { name: "Выполнено" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Выполнено" })).toBeVisible();
+  await expect(page.getByText(/Остаток к возврату/)).toContainText(/6\s?000/);
+  await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
+  await page.getByText("Условия демо").click();
+  await page
+    .getByRole("button", { name: "Зарегистрировать второй запрос B31" })
+    .click();
+  const choice = page.getByLabel("Запрос на возврат");
+  await expect(choice).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: /Подготовить возврат/ }),
+  ).toBeDisabled();
+  await choice.selectOption("rr_B31_2");
+  await page.getByRole("button", { name: "История заказа" }).click();
+  await expect(page.locator(".audit-history")).toContainText("rr_B31_1");
+  await page.getByRole("button", { name: /Подготовить возврат/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Предпросмотр" }),
+  ).toBeVisible();
+  expect(page.url()).not.toBe(handoff);
+  await page.getByRole("button", { name: "Отклонить" }).click();
+  await expect(page.getByRole("heading", { name: "Отменено" })).toBeVisible();
 });
 test("Beta: склад, публикация графа и модель", async ({ page }) => {
+  test.setTimeout(60000);
   await persona(page, "beta-owner");
   await page.getByRole("button", { name: "Аккаунт", exact: true }).click();
   await page.getByRole("button", { name: "Настройки магазина" }).click();
-  await page.getByRole("button", {name:"Настроить интеграции"}).click();
+  await page.getByRole("button", { name: "Настроить интеграции" }).click();
   await page.getByRole("button", { name: "Склад", exact: true }).click();
   await page.getByRole("button", { name: "Проверить привязку" }).click();
   await page.getByRole("button", { name: "Включить", exact: true }).click();
   await expect(page.getByText("Подключён", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Граф", exact: true }).click();
-  await page.getByRole("button", { name: "Проверить черновик" }).click();
-  await page.getByRole("button", { name: "Опубликовать" }).click();
-  await expect(page.getByText(/Опубликована версия/)).toBeVisible();
+  const editor = page.getByLabel("Редактируемый узел"),
+    verify = page.getByRole("button", { name: "Проверить черновик" }),
+    publish = page.getByRole("button", { name: "Опубликовать", exact: true });
+  await verify.click();
+  await expect(publish).toBeEnabled();
+  await page.getByText("Добавить узел", { exact: true }).click();
+  async function add(kind, ref) {
+    await page
+      .getByRole("button", { name: "Добавить · " + kind, exact: true })
+      .click();
+    const id = await editor.inputValue();
+    await page
+      .getByRole("combobox", { name: kind, exact: true })
+      .selectOption(ref);
+    return id;
+  }
+  const read = await add("Чтение", "warehouse_available");
+  await expect(publish).toBeDisabled();
+  const cond = await add("Условие", "warehouse_available");
+  const manual = await add("Ответ", "manual_review");
+  await editor.selectOption(read);
+  await page.getByLabel("Переход · Далее").selectOption(cond);
+  await editor.selectOption(cond);
+  await page.getByLabel("Переход · Да").selectOption("no");
+  await page.getByLabel("Переход · Нет").selectOption(manual);
+  await editor.selectOption("q");
+  await page.getByLabel("Переход · Нет").selectOption(read);
+  await page.getByLabel("Тестовый заказ").selectOption("snap_b32");
+  await verify.click();
+  await expect(page.locator(".preview strong")).toHaveText("Ручная проверка");
+  await page.getByLabel("Тестовый заказ").selectOption("snap_b31");
+  await verify.click();
+  await expect(page.locator(".preview strong")).toHaveText(
+    "Предпросмотр возврата",
+  );
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const geometry = await page.locator(".canvas").evaluate((el) => ({
+      right: el.getBoundingClientRect().right,
+      width: innerWidth,
+      gap:
+        el.nextElementSibling.getBoundingClientRect().top -
+        el.getBoundingClientRect().bottom,
+    }));
+    expect(geometry.right).toBeLessThanOrEqual(geometry.width);
+    expect(geometry.gap).toBeGreaterThanOrEqual(15);
+  }
+  await publish.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Опубликована версия" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Модель", exact: true }).click();
   await page.getByLabel("Ключ", { exact: true }).fill("fixture");
   await page.getByRole("button", { name: "Сохранить черновик" }).click();
   await page.getByRole("button", { name: "Проверить", exact: true }).click();
   await page.getByRole("button", { name: "Активировать" }).click();
-  await expect(page.getByText("Модель активирована", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Модель активирована", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Граф", exact: true }).click();
+  await editor.selectOption(cond);
+  await expect(page.getByLabel("Переход · Нет")).toHaveValue(manual);
+  await page.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await scan(page);
+  await page.getByRole("button", { name: /B32/ }).click();
+  await expect(page.locator(".logs").last()).toContainText("Ручная проверка");
 });

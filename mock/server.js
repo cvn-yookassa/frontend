@@ -43,6 +43,7 @@ function fault(status, code) {
 function session(s) {
   return {
     active_tenant: s.t,
+    last_run_id: s.lastRuns?.[s.t],
     session_epoch: s.epoch,
     role: s.role,
     csrf_token: s.csrf,
@@ -157,6 +158,15 @@ function dispatch(s, path, method, b, h, q) {
       }));
   }
   if (path === "/v1/runs") {
+    if (b.command_id) {
+      const cmd = d.commands.find(
+        (c) =>
+          c.command_id === b.command_id &&
+          (c.scope === "shared" || c.member === s.role),
+      );
+      if (!cmd) fault(404, "OBJECT_NOT_FOUND");
+      b = { ...b, period: cmd.period_rule, filters: cmd.filters };
+    }
     const run = example("alpha_complete");
     Object.assign(run, {
       run_id: id(),
@@ -188,15 +198,30 @@ function dispatch(s, path, method, b, h, q) {
           occurred_at: new Date(started + i * 720 + j * 540).toISOString(),
         })),
     );
+    if (b.filters?.reason_codes?.length) {
+      run.cases = run.cases.filter((c) =>
+        c.reason_codes.some((r) => b.filters.reason_codes.includes(r)),
+      );
+    }
+    if (b.period === "yesterday") {
+      run.cases = [];
+      run.totals = {
+        eligible_orders: 0,
+        checked_orders: 0,
+        exception_orders: 0,
+      };
+      run.comparison = { source: "unavailable", pair_count: 0 };
+    }
     run.last_seq = run.events.length;
     for (const source of run.source_coverage) source.checked_at = now;
     if (s.partial) {
-      run.totals.checked_orders = Math.max(0, orders.length - 1);
+      run.totals.checked_orders = Math.max(0, run.totals.eligible_orders - 1);
       run.comparison = { source: "unavailable", pair_count: 0 };
       run.run_state = "PARTIAL";
       run.source_coverage[2].status = "unavailable";
     }
     d.runs[run.run_id] = { run, at: Date.now() };
+    (s.lastRuns ||= {})[s.t] = run.run_id;
     return { run_id: run.run_id, state: "QUEUED", poll_after_ms: 400 };
   }
   if (path.endsWith("/benchmark-pairs")) {
@@ -265,6 +290,7 @@ function dispatch(s, path, method, b, h, q) {
       run_id: r.run_id,
       totals: r.totals,
       comparison: r.comparison,
+      source_coverage: r.source_coverage,
     };
   }
   if (path.startsWith("/v1/cases/")) {
@@ -272,8 +298,15 @@ function dispatch(s, path, method, b, h, q) {
       (x) => "case_" + x.order.toLowerCase() === path.split("/")[3],
     );
     if (!o) fault(404, "OBJECT_NOT_FOUND");
-    const refundRef =
-      "rr_" + o.order + "_" + (o.order === "B31" && d.secondRequest ? 2 : 1);
+    const firstRef = "rr_" + o.order + "_1";
+    const secondRef = o.order === "B31" && d.secondRequest ? "rr_B31_2" : null;
+    const refundRef = b.refund_request_ref || secondRef || firstRef;
+    if (
+      b.type === "REFUND" &&
+      refundRef !== firstRef &&
+      refundRef !== secondRef
+    )
+      fault(422, "INVALID_FIELD");
     const remaining =
       (o.amount_minor || 0) -
       Object.values(d.intents)
@@ -316,22 +349,47 @@ function dispatch(s, path, method, b, h, q) {
         checked_at: now,
         reason_code: null,
       };
-    if (path.endsWith("/receipts"))
-      return prior?.intent_state === "SUCCEEDED"
-        ? {
-            ...example("receipt_lookup"),
-            items: [
-              {
-                receipt_ref: "rc_" + prior.intent_id,
-                status: "succeeded",
-                kind: prior.type === "REFUND" ? "refund" : "payment",
-              },
-            ],
-          }
-        : { state: "empty", items: [], checked_at: now };
+    if (path.endsWith("/receipts")) {
+      const object = q.get("object_ref"),
+        checked = Object.values(d.intents).find(
+          (i) =>
+            i.order === o.order &&
+            i.object_ref === object &&
+            i.type === "REFUND" &&
+            i.intent_state === "SUCCEEDED",
+        );
+      const payment =
+        object === "pay_" + o.order &&
+        (o.expected === "REFUND" || o.payment === "succeeded");
+      return {
+        state: checked || payment ? "available" : "empty",
+        items:
+          checked || payment
+            ? [
+                {
+                  receipt_ref: "rc_" + object,
+                  object_ref: object,
+                  status: "succeeded",
+                  kind: checked ? "refund" : "payment",
+                },
+              ]
+            : [],
+        checked_at: now,
+      };
+    }
     if (path.endsWith("/intents")) {
       if (!can) fault(403, "APPROVER_REQUIRED");
       if (b.expected_case_version !== 8) fault(412, "VERSION_CHANGED");
+      const same = Object.values(d.intents).find(
+        (i) =>
+          i.order === o.order &&
+          relevant(i) &&
+          (i.type === b.type ||
+            (["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(i.type) &&
+              ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(b.type))) &&
+          !["REJECTED", "EXPIRED"].includes(i.intent_state),
+      );
+      if (same) return view(same);
       if (
         !allowed.includes(b.type) &&
         !(
@@ -341,16 +399,7 @@ function dispatch(s, path, method, b, h, q) {
         )
       )
         fault(422, "CAPABILITY_OFF");
-      const same = Object.values(d.intents).find(
-        (i) =>
-          i.order === o.order &&
-          relevant(i) &&
-          (i.type === b.type ||
-            (["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(i.type) &&
-              ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(b.type))) &&
-          i.intent_state !== "REJECTED",
-      );
-      if (same) return view(same);
+
       const amount =
         b.type === "REFUND"
           ? b.mode === "full"
@@ -395,6 +444,14 @@ function dispatch(s, path, method, b, h, q) {
           type: b.type,
           amount_minor: amount,
           currency: "RUB",
+          ...(b.type === "SEND_MESSAGE"
+            ? {
+                template_id: b.template_id,
+                channel: "Электронная почта",
+                safe_text:
+                  "Платёжная ссылка для заказа " + o.order + " готова.",
+              }
+            : {}),
         },
       };
       d.intents[i.intent_id] = i;
@@ -420,39 +477,75 @@ function dispatch(s, path, method, b, h, q) {
       possible_actions: flow?.outcome_code === "manual_review" ? [] : allowed,
       reason_codes:
         rows.find((r) => r.order_ref === o.order)?.reason_codes || [],
+      checked_at: now,
       facts: [
         {
           fact_ref: "order",
-          ...(o.expected === "FIX_ORDER" || o.expected === "REFUND"
-            ? { object_ref: "pay_" + o.order }
-            : {}),
           source: "orders",
-          fact_code: o.expected || "ORDER_STATUS",
+          fact_code:
+            o.store_payment === "waiting" ? "STORE_WAITING" : "ORDER_FOUND",
           checked_at: now,
-          amount_minor: o.amount_minor,
-          currency: "RUB",
         },
+        ...(o.amount_minor || o.payment
+          ? [
+              {
+                fact_ref: "payment",
+                source: "payments",
+                fact_code:
+                  o.previous_payment === "canceled"
+                    ? "PAYMENT_CANCELED"
+                    : "PAYMENT_SUCCEEDED",
+                object_ref: "pay_" + o.order,
+                amount_minor: o.amount_minor,
+                currency: "RUB",
+                checked_at: now,
+              },
+            ]
+          : []),
+        ...(o.correlation
+          ? [
+              {
+                fact_ref: "correlation",
+                source: "payments",
+                fact_code: "MATCH_VERIFIED",
+                checked_at: now,
+              },
+            ]
+          : []),
+        ...(o.reservation || (o.order === "B32" && d.skill.active_revision)
+          ? [
+              {
+                fact_ref: "stock",
+                source: "stock",
+                fact_code: o.reservation
+                  ? "RESERVATION_ACTIVE"
+                  : "STOCK_UNAVAILABLE",
+                checked_at: now,
+              },
+            ]
+          : []),
       ],
       refund_requests:
         o.expected === "REFUND"
-          ? [
-              {
-                payment_ref: "pay_" + o.order,
-                refund_request_ref: refundRef,
-                requested_minor:
-                  o.order === "B31" && d.secondRequest
-                    ? 600000
-                    : o.requested_minor,
-                available_minor: remaining,
-              },
-            ]
+          ? [firstRef, ...(secondRef ? [secondRef] : [])].map((ref) => ({
+              payment_ref: "pay_" + o.order,
+              refund_request_ref: ref,
+              available_minor: remaining,
+              requested_minor: ref === firstRef ? o.requested_minor : 600000,
+              currency: "RUB",
+              existing_intent_id: Object.values(d.intents).find(
+                (i) =>
+                  i.refund_request_ref === ref &&
+                  !["REJECTED", "EXPIRED"].includes(i.intent_state),
+              )?.intent_id,
+            }))
           : [],
       subject:
         s.t === "beta" && o.order === "B31"
           ? example(can ? "beta_manager_case" : "beta_viewer_case").subject
           : { customer: { state: "hidden" }, phone: { state: "hidden" } },
       ui: { ui_version: "ui.v1", component: "fact_card" },
-      existing_intent_id: prior?.intent_id,
+      existing_intent_id: secondRef ? undefined : prior?.intent_id,
     };
   }
   function view(i) {
@@ -463,6 +556,7 @@ function dispatch(s, path, method, b, h, q) {
       i.intent_state === "PREPARED";
     return {
       ...i,
+      observed_at: i.observed_at || now,
       action_token: eligible ? token : undefined,
       ui: {
         ui_version: "ui.v1",
@@ -474,7 +568,13 @@ function dispatch(s, path, method, b, h, q) {
               intent_id: i.intent_id,
               intent_version: i.version,
               action_token: token,
-              label: "Подтвердить",
+              label: {
+                REFUND: "Подтвердить возврат",
+                FIX_ORDER: "Подтвердить исправление статуса",
+                ISSUE_PAYMENT: "Подтвердить создание ссылки",
+                ISSUE_INVOICE: "Подтвердить выставление счёта",
+                SEND_MESSAGE: "Подтвердить отправку сообщения",
+              }[i.type],
               expires_at: i.expires_at,
             }
           : undefined,
@@ -503,10 +603,15 @@ function dispatch(s, path, method, b, h, q) {
           i.at = Date.now();
         }
       } else if (path.endsWith("/reconcile") && i.intent_state === "UNKNOWN") {
-        i.intent_state = "SUBMITTED";
-        i.at = Date.now() - 700;
+        if (s.ambiguous) i.next_action = "manual_review";
+        else {
+          i.next_action = null;
+          i.intent_state = "SUBMITTED";
+          i.at = Date.now() - 700;
+        }
       }
       i.version++;
+      i.observed_at = now;
       d.audit.push({
         seq: d.audit.length + 1,
         event_code: i.intent_state,
@@ -566,15 +671,29 @@ function dispatch(s, path, method, b, h, q) {
       fault(422, "INVALID_FIELD");
     if (!run || Number(q.get("before_seq")) !== run.before_seq)
       fault(409, "SNAPSHOT_MISMATCH");
+    const eligible = d.audit.filter(
+      (e) => e.case_id === q.get("case_id") && e.seq < run.before_seq,
+    );
+    const limit = Math.min(run.evidence_limit, Number(q.get("limit")));
     return {
-      items: d.audit
-        .filter((e) => e.case_id === q.get("case_id") && e.seq < run.before_seq)
-        .slice(
-          -Math.min(
-            run.evidence_limit,
-            Number(q.get("limit")) || run.evidence_limit,
-          ),
-        ),
+      case_ref: q.get("case_id"),
+      run_ref: run.run_id,
+      source: "audit",
+      before_seq: run.before_seq,
+      limit,
+      has_older_authorized_events: eligible.length > limit,
+      items: eligible
+        .slice(-limit)
+        .reverse()
+        .map((e) => ({
+          seq: e.seq,
+          kind: e.event_code,
+          actor_role: e.actor_role,
+          observed_at: e.occurred_at,
+          operation_ref: e.intent_id,
+          refund_request_ref: e.refund_request_ref,
+          source_event_ref: e.trace_id,
+        })),
     };
   }
   if (path.endsWith("/policy")) {
@@ -586,6 +705,7 @@ function dispatch(s, path, method, b, h, q) {
     return d.policy;
   }
   if (path === "/v1/ai/providers") {
+    if (write && (!b.credential || !b.model_id)) fault(422, "INVALID_FIELD");
     if (write)
       d.providers.push({
         provider_id: id(),
@@ -601,12 +721,18 @@ function dispatch(s, path, method, b, h, q) {
           profiles: d.providers,
           active_revision: d.active,
           binding_version: d.binding,
-          endpoints: [],
+          endpoints: d.endpoints || [],
         };
   }
   if (path === "/v1/ai/endpoints") {
     if (!b.base_url?.startsWith("https://")) fault(422, "INVALID_FIELD");
-    return { endpoint_ref: id(), base_url: b.base_url };
+    const endpoint = {
+      endpoint_ref: id(),
+      base_url: b.base_url,
+      environment: "test",
+    };
+    (d.endpoints ||= []).push(endpoint);
+    return endpoint;
   }
   if (path.startsWith("/v1/ai/providers/")) {
     const p = d.providers.find((p) => p.provider_id === path.split("/")[4]);
@@ -635,6 +761,7 @@ function dispatch(s, path, method, b, h, q) {
     if (path.endsWith("/draft")) {
       d.skill.draft_revision++;
       d.skill.checked = false;
+      d.skill.bindings = b.bindings;
     } else if (path.endsWith("/check")) {
       if (b.draft_revision !== d.skill.draft_revision)
         fault(412, "VERSION_CHANGED");
@@ -686,7 +813,8 @@ function dispatch(s, path, method, b, h, q) {
         fault(412, "VERSION_CHANGED");
       if (!d.preview || b.preview_id !== d.preview)
         fault(409, "CHECK_REQUIRED");
-      return (d.published = d.graph);
+      validate(d.graph.definition, d.skill.active_revision);
+      return (d.published = structuredClone(d.graph));
     }
     return {
       draft: d.graph,
@@ -730,6 +858,7 @@ function dispatch(s, path, method, b, h, q) {
   if (path === "/v1/mock/conditions") {
     s.partial = !!b.partial;
     s.unknown = !!b.unknown;
+    s.ambiguous = b.ambiguous ?? s.ambiguous;
     s.receiptState = b.receiptState ?? s.receiptState;
     return {};
   }

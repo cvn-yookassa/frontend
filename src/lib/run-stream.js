@@ -2,19 +2,24 @@
 export async function* readRun(id, signal) {
   const url = "/v1/runs/" + encodeURIComponent(id);
   let streaming = true;
+  const events = new Map();
+  let lastSeq = 0;
   while (!signal.aborted) {
     let snapshot;
     try {
-      const response = await fetch(url, {
-        headers: {
-          Accept: streaming
-            ? "application/x-ndjson, application/json;q=0.9"
-            : "application/json",
+      const response = await fetch(
+        !streaming && lastSeq ? url + "?after_seq=" + lastSeq : url,
+        {
+          headers: {
+            Accept: streaming
+              ? "application/x-ndjson, application/json;q=0.9"
+              : "application/json",
+          },
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
         },
-        credentials: "same-origin",
-        cache: "no-store",
-        signal,
-      });
+      );
       if ([429, 503].includes(response.status)) {
         await new Promise((resolve) =>
           setTimeout(
@@ -53,6 +58,9 @@ export async function* readRun(id, signal) {
             for (const line of lines) {
               if (!line.trim()) continue;
               snapshot = JSON.parse(line);
+              for (const event of snapshot.events || [])
+                events.set(event.seq, event);
+              lastSeq = snapshot.last_seq ?? lastSeq;
               yield snapshot;
               if (!["QUEUED", "RUNNING"].includes(snapshot.run_state)) return;
             }
@@ -62,7 +70,15 @@ export async function* readRun(id, signal) {
         }
         streaming = false;
       } else {
+        streaming = false;
         snapshot = await response.json();
+        for (const event of snapshot.events || []) events.set(event.seq, event);
+        lastSeq = snapshot.last_seq ?? lastSeq;
+        snapshot = {
+          ...snapshot,
+          events: [...events.values()].sort((a, b) => a.seq - b.seq),
+        };
+
         yield snapshot;
         if (!["QUEUED", "RUNNING"].includes(snapshot.run_state)) return;
       }
