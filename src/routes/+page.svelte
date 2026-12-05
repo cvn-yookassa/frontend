@@ -860,7 +860,7 @@
             {/key}
           </div>
         {:else if screen === "home"}
-          <section class="welcome grid gap-5" in:fly={enter()}>
+          <section class="welcome grid gap-5 bg-paper" in:fly={enter()}>
             <div class="grid gap-2">
               <small class="hidden text-sm text-mute md:block">
                 {storeName}
