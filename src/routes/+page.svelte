@@ -27,11 +27,6 @@
   import { ui, cx } from "../lib/ui";
   import { Button } from "@ui-sdk/svelte/button";
   import {
-    SegmentedControl,
-    SegmentedControlIndicator,
-    SegmentedControlItem,
-  } from "@ui-sdk/svelte/segmented-control";
-  import {
     Toast,
     ToastDescription,
     ToastRegion,
@@ -1298,49 +1293,43 @@
             </Button>
           {/if}
         {:else if sess}
-          <div
-            class="identity flex items-center gap-4 rounded-xl bg-soft px-4 py-3 [&_small]:block [&_small]:text-mute"
-          >
-            <b
-              class="profile-avatar grid size-[18px] shrink-0 place-items-center rounded-full bg-soft ring-4 ring-soft"
+          <div class="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-3">
+            <span
+              class="grid size-10 place-items-center rounded-full bg-soft text-mute"
             >
-              <UserRound />
-            </b>
-            <div>
-              <strong>{roles[sess.role]}</strong><small>{storeName}</small>
+              <UserRound class="size-[18px]" />
+            </span>
+            <div class="min-w-0">
+              <strong class="block truncate text-sm font-semibold">
+                {storeName}
+              </strong><span class="block text-xs leading-4 text-mute">
+                {roles[sess.role]}
+              </span>
             </div>
           </div>
-          <p class="role-scope text-mute">{access[sess.role]}</p>
-          <div class="appearance-field grid gap-2">
-            <span id="theme-label">Тема</span>
-            <SegmentedControl
-              aria-labelledby="theme-label"
-              bind:value={theme}
-              onValueChange={(v) => {
-                theme = v;
+          <label
+            class="flex min-h-11 items-center justify-between gap-3 border-y border-line py-2 text-[13px]"
+          >
+            Тема оформления
+            <select
+              class="min-h-9 rounded-md border border-line bg-card px-2 text-[13px]"
+              value={theme}
+              onchange={(e) => {
+                theme = e.currentTarget.value;
                 applyTheme();
               }}
-              class={ui.segRoot}
             >
-              <SegmentedControlIndicator class={ui.segIndicator} />
-              <SegmentedControlItem class={ui.segItem} value="system">
-                Авто
-              </SegmentedControlItem>
-              <SegmentedControlItem class={ui.segItem} value="light">
+              <option value="system">Системная</option><option value="light">
                 Светлая
-              </SegmentedControlItem>
-              <SegmentedControlItem class={ui.segItem} value="dark">
-                Тёмная
-              </SegmentedControlItem>
-            </SegmentedControl>
-          </div>
-          <form
-            class="switch-account border-t border-line pt-4"
-            action="/auth/logout"
-            method="post"
-          >
+              </option><option value="dark">Тёмная</option>
+            </select>
+          </label>
+          <form action="/auth/logout" method="post">
             <input type="hidden" name="csrf_token" value={sess.csrf_token} />
-            <Button class={ui.btn} type="submit">
+            <Button
+              class="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-soft [&_svg]:size-4"
+              type="submit"
+            >
               <LogOut /> Выйти из аккаунта
             </Button>
           </form>

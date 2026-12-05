@@ -46,6 +46,10 @@ test("Геометрия навигации и карточки аккаунта
       await account.click();
       const panel = page.getByRole("dialog", { name: "Аккаунт" });
       await expect(panel.getByText("Менеджер", { exact: true })).toBeVisible();
+      const appearance = panel.getByLabel("Тема оформления");
+      await appearance.selectOption("dark");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      await appearance.selectOption("system");
       const box = await panel.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);

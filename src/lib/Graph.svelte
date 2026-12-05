@@ -9,6 +9,7 @@
   import { ui, cx } from "./ui.js";
   import { request } from "./api";
   import { defaultTriage } from "./default-triage.js";
+  import NodePrompt from "./NodePrompt.svelte";
   import FitGraph from "./FitGraph.svelte";
   let canvas = $state();
   import FlowNode from "./FlowNode.svelte";
@@ -226,8 +227,28 @@
     nodes = nodes.filter((n) => n.id !== selected);
     selected = entry;
   }
+  function promptIssue(data) {
+    const prompt = data.prompt || "";
+    if (!prompt.trim()) return "Введите инструкцию для модели.";
+    for (const [, key] of prompt.matchAll(/{{\s*(\w+)\s*}}/g)) {
+      if (!Object.hasOwn(data.inputs || {}, key))
+        return (
+          "Добавьте вход " + key + " или удалите {{" + key + "}} из промпта."
+        );
+    }
+    if (/{{|}}/.test(prompt.replace(/{{\s*\w+\s*}}/g, "")))
+      return "Проверьте запись переменной. Используйте {{имя_входа}}.";
+    return "";
+  }
   async function act(action) {
     if (busy) return;
+    const invalid = nodes.find((n) => n.type === "ai" && promptIssue(n.data));
+    if (invalid) {
+      selected = invalid.id;
+      inspector = true;
+      message = promptIssue(invalid.data);
+      return;
+    }
     busy = true;
     message = "";
     try {
@@ -459,7 +480,7 @@
     <div
       class={cx(
         "workflow-body relative grid min-h-0 min-w-0 gap-2",
-        inspector && "lg:grid-cols-[minmax(0,1fr)_280px]",
+        inspector && "lg:grid-cols-[minmax(0,1fr)_minmax(320px,30%)]",
       )}
     >
       <div
@@ -510,7 +531,9 @@
           {#if node}
             {#key node.id}
               <div class="grid gap-4" in:fly={{ y: 4, duration: ms(140) }}>
-                {#if agent}<header class="grid gap-1 border-b border-line pb-3">
+                {#if agent && node.data.kind !== "ai"}<header
+                    class="grid gap-1 border-b border-line pb-3"
+                  >
                     <strong class="text-base">
                       {node.data.name || labels[node.data.ref]}
                     </strong>
@@ -521,17 +544,19 @@
                       Выход · {nodeDetails(node.data).output}
                     </small>
                   </header>{/if}
-                <label class={ui.label}>
-                  {kinds[node.data.kind]}<select
-                    class={ui.input}
-                    bind:value={node.data.ref}
-                    disabled={node.data.kind === "start"}
-                  >
-                    {#each choices[node.data.kind] as ref}<option value={ref}>
-                        {labels[ref]}
-                      </option>{/each}
-                  </select>
-                </label>
+                {#if node.data.kind !== "ai"}
+                  <label class={ui.label}>
+                    {kinds[node.data.kind]}<select
+                      class={ui.input}
+                      bind:value={node.data.ref}
+                      disabled={node.data.kind === "start"}
+                    >
+                      {#each choices[node.data.kind] as ref}<option value={ref}>
+                          {labels[ref]}
+                        </option>{/each}
+                    </select>
+                  </label>
+                {/if}
                 {#if ["warehouse_external", "warehouse_available"].includes(node.data.ref) && node.data.kind === "read"}
                   {@render warehouseSettings()}
                 {/if}
@@ -550,17 +575,54 @@
                       {#each models as m}<option value={m}>{m}</option>{/each}
                     </select>
                   </label>
-                  <label class={ui.label}>
-                    Промпт<textarea
-                      class={ui.input + " py-2"}
-                      rows="4"
-                      bind:value={node.data.prompt}></textarea>
-                  </label>
-                  <small class={ui.help}>
-                    Подставьте вход по имени, например <code>
-                      {"{{input}}"}
-                    </code>.
-                  </small>
+                  <NodePrompt
+                    bind:prompt={node.data.prompt}
+                    inputs={node.data.inputs}
+                    issue={promptIssue(node.data)}
+                  />
+                  <div class="grid gap-2 border-y border-line py-3">
+                    <label class={ui.label}>
+                      Сообщение для проверки<input
+                        class={ui.input}
+                        bind:value={testText}
+                        placeholder="Введите тестовое сообщение"
+                      />
+                    </label>
+                    <div class={ui.actions}>
+                      <Button
+                        class={ui.primary}
+                        disabled={busy || !sample || !!promptIssue(node.data)}
+                        onclick={() => act("preview")}
+                      >
+                        Проверить промпт
+                      </Button>
+                      <Button
+                        class={ui.btn}
+                        disabled={busy || !!promptIssue(node.data)}
+                        onclick={() => act("save")}
+                      >
+                        Сохранить в черновик
+                      </Button>
+                    </div>
+                    {#if preview && signature === verified}
+                      {@const step = preview.trace?.find(
+                        (s) => s.id === node.id,
+                      )}
+                      <div
+                        class="grid gap-1"
+                        aria-label="Результат проверки узла"
+                      >
+                        <strong class="text-xs">Ответ узла</strong>
+                        <p
+                          class="max-h-44 overflow-auto whitespace-pre-wrap break-words text-sm"
+                        >
+                          {step
+                            ? step.output.text
+                            : "Для этого заказа выбрана другая ветка сценария."}
+                        </p>
+                      </div>
+                    {/if}
+                  </div>
                 {/if}
                 {#if agent && ["ai", "condition", "response"].includes(node.data.kind)}
                   <fieldset class="grid gap-2">
@@ -610,7 +672,7 @@
                     {/if}
                   </fieldset>
                 {/if}
-                {#if preview?.trace}
+                {#if preview?.trace && signature === verified}
                   {@const step = preview.trace.find((s) => s.id === node.id)}
                   {#if step}<details open class="grid min-w-0">
                       <summary>Данные тестового запуска</summary>

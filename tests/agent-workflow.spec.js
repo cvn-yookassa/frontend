@@ -24,13 +24,32 @@ test("Владелец меняет вход и промпт узла, чат в
   await page
     .getByLabel("Вход evidence", { exact: true })
     .selectOption("request.text");
+  const prompt = page.getByLabel("Промпт", { exact: true });
+  await prompt.fill("Проверка обращения: {{missing}}");
+  await expect(
+    page.getByRole("button", { name: "Проверить промпт" }),
+  ).toBeDisabled();
+  await prompt.fill("Проверка обращения: ");
+  await prompt.press("End");
+  await page.getByRole("button", { name: "Вставить вход evidence" }).click();
+  await expect(prompt).toHaveValue("Проверка обращения: {{evidence}}");
+  await page.getByRole("button", { name: "Сохранить в черновик" }).click();
+  await expect(
+    page.getByText("Черновик сохранён", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Рабочий процесс").selectOption("overview");
+  await page.getByLabel("Рабочий процесс").selectOption("refunds");
   await page
-    .getByLabel("Промпт", { exact: true })
-    .fill("Проверка обращения: {{evidence}}");
-  const verify = page.getByRole("button", { name: "Проверить черновик" });
+    .locator(".svelte-flow__node")
+    .filter({ hasText: "Подготовить вывод" })
+    .click();
+  await expect(prompt).toHaveValue("Проверка обращения: {{evidence}}");
   await page.getByLabel("Тестовый заказ").selectOption("snap_a19");
-  await page.getByLabel("Тестовый запрос").fill("Тестовый возврат");
-  await verify.click();
+  await page.getByLabel("Сообщение для проверки").fill("Тестовый возврат");
+  await page.getByRole("button", { name: "Проверить промпт" }).click();
+  await expect(page.getByLabel("Результат проверки узла")).toContainText(
+    "Проверка обращения: Тестовый возврат",
+  );
   await expect(page.locator(".preview")).toContainText(
     "Проверка обращения: Тестовый возврат",
   );
