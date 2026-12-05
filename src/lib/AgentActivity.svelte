@@ -1,4 +1,7 @@
 <script>
+  import { fly } from "svelte/transition";
+  import { MediaQuery } from "svelte/reactivity";
+  const motion = new MediaQuery("(prefers-reduced-motion: reduce)", true);
   import { Check, LoaderCircle, CircleAlert, Network } from "lucide-svelte";
   let { events = [], pending = false } = $props();
   const names = {
@@ -25,6 +28,7 @@
     <ol aria-live="polite" aria-relevant="additions text">
       {#each steps as step (step.call_id || step.seq)}
         <li
+          in:fly={{ y: 4, duration: motion.current ? 0 : 120 }}
           class:working={step.status === "running"}
           class:failed={step.status === "failed"}
         >

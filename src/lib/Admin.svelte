@@ -1,8 +1,9 @@
 <script>
+  import { Button } from "@ui-sdk/svelte/button";
   import { request, demo } from "./api";
   import Graph from "./Graph.svelte";
   import { onMount } from "svelte";
-  let { tenant } = $props();
+  let { tenant, oninspect } = $props();
   let advanced = $state(false);
   let tab = $state("Журнал"),
     msg = $state(""),
@@ -18,7 +19,8 @@
     policy = $state(1),
     profile = $state(null),
     minutes = $state(30),
-    limit = $state(500000),
+    settings = $state(null),
+    limit = $state(5000),
     events = $state([]);
   async function load() {
     try {
@@ -39,6 +41,8 @@
       depth = v.depth;
       policy = v.version;
       profile = f.profile;
+      settings = f.settings;
+      limit = (settings?.refund_policy.manager_limit_minor ?? 500000) / 100;
       minutes = f.settings?.wait_minutes ?? (tenant === "alpha" ? 30 : 120);
       events = a.events;
     } catch (e) {
@@ -62,14 +66,15 @@
           {
             check_ref: c.check_ref,
             preset: tenant,
-            timezone: "Europe/Moscow",
+            timezone: settings?.timezone || "Europe/Moscow",
             wait_minutes: minutes,
-            status_map: [],
+            status_map: settings?.status_map || [],
             refund_policy: {
-              manager_limit_minor: limit,
-              owner_required: tenant === "beta",
+              manager_limit_minor: Math.round(limit * 100),
+              owner_required:
+                settings?.refund_policy.owner_required ?? tenant === "beta",
             },
-            require_reservation: true,
+            require_reservation: settings?.require_reservation ?? true,
           },
           {
             headers: profile ? ver(profile.version) : { "If-None-Match": "*" },
@@ -154,88 +159,134 @@
             { method: "PUT", headers: ver(policy) },
           )
         ).version;
-      msg = "Готово";
+      msg = {
+        profile: "Правила магазина сохранены",
+        provider: "Черновик модели сохранён",
+        check: checked ? "Модель отвечает" : "Не удалось проверить модель",
+        activate: "Модель активирована",
+        skill: "Привязка проверена",
+        enable: "Склад подключён",
+        disable: "Склад отключён",
+        policy: "Глубина истории сохранена",
+      }[a];
     } catch (e) {
       msg = e.message;
     }
   }
 </script>
 
-<div class="tabs">
-  {#each ["Журнал", "Профиль", ...(advanced ? ["Модель", "Склад", "Граф"] : [])] as t}<button
-      class:active={tab === t}
+<div class="admin-layout">
+  <div class="tabs">
+    {#each ["Журнал", "Профиль", ...(advanced ? ["Модель", "Склад", "Граф"] : [])] as t}<Button
+        class={tab === t ? "active" : ""}
+        aria-pressed={tab === t}
+        onclick={() => {
+          tab = t;
+          msg = "";
+        }}
+      >
+        {t}
+      </Button>{/each}
+    <Button
+      aria-expanded={advanced}
       onclick={() => {
-        tab = t;
-        msg = "";
+        advanced = !advanced;
+        if (!advanced && !["Журнал", "Профиль"].includes(tab)) tab = "Журнал";
       }}
     >
-      {t}
-    </button>{/each}
-  <button
-    aria-expanded={advanced}
-    onclick={() => {
-      advanced = !advanced;
-      if (!advanced && !["Журнал", "Профиль"].includes(tab)) tab = "Журнал";
-    }}
-  >
-    {advanced ? "Скрыть интеграции" : "Настроить интеграции"}
-  </button>
+      {advanced ? "Скрыть интеграции" : "Настроить интеграции"}
+    </Button>
+  </div>
+  <section class="ui-stack" aria-label={tab}>
+    {#if tab === "Профиль"}<h3>Профиль магазина</h3>
+      <label>
+        Порог ожидания, мин<input type="number" min="0" bind:value={minutes} />
+      </label>{#if tenant === "beta"}<p>
+          Возвраты в этом магазине подтверждает владелец.
+        </p>{:else}<label>
+          Лимит возврата менеджера, ₽<input
+            type="number"
+            step="0.01"
+            min="0"
+            bind:value={limit}
+          />
+        </label>{/if}<Button
+        disabled={!(
+          Number.isInteger(minutes) &&
+          minutes >= 0 &&
+          Number.isFinite(limit) &&
+          limit >= 0
+        )}
+        onclick={() => act("profile")}
+      >
+        Сохранить правила магазина
+      </Button>
+    {:else if tab === "Модель"}<h3>ИИ-провайдер</h3>
+      <label>Адрес сервиса<input bind:value={endpoint} /></label><label>
+        Модель<input bind:value={model} />
+      </label><label>
+        Ключ<input
+          type="password"
+          autocomplete="off"
+          bind:value={credential}
+          placeholder={demo ? "Тестовое значение" : "API key"}
+        />
+      </label>
+      <div class="action-group">
+        <Button onclick={() => act("provider")}>
+          Сохранить черновик
+        </Button><Button disabled={!provider} onclick={() => act("check")}>
+          Проверить
+        </Button><Button disabled={!checked} onclick={() => act("activate")}>
+          Активировать
+        </Button>
+      </div>
+    {:else if tab === "Склад"}<h3>Внешний склад</h3>
+      <code>warehouse-availability@1.0.0</code>
+      <p>{skill?.active_revision ? "Подключён" : "Отключён"}</p>
+      <div class="action-group">
+        <Button onclick={() => act("skill")}>Проверить привязку</Button><Button
+          disabled={!ticket}
+          onclick={() => act("enable")}
+        >
+          Включить
+        </Button><Button
+          disabled={!skill?.active_revision}
+          onclick={() => act("disable")}
+        >
+          Отключить
+        </Button>
+      </div>
+    {:else if tab === "Граф"}<Graph />
+    {:else}<h3>Журнал операций</h3>
+      <details>
+        <summary>Настроить глубину истории</summary><label>
+          Глубина истории<input
+            type="number"
+            min="1"
+            max="50"
+            bind:value={depth}
+          />
+        </label><Button onclick={() => act("policy")}>
+          Сохранить глубину истории
+        </Button>
+      </details>
+      {#each [...events].reverse() as ev}<div class="audit-event">
+          <p>
+            {new Date(ev.occurred_at).toLocaleString("ru")} · {{
+              SUCCEEDED: "Операция выполнена",
+              APPROVED: "Операция подтверждена",
+              REJECTED: "Операция отклонена",
+            }[ev.event_code] || ev.event_code} · {{
+              owner: "Владелец",
+              manager: "Менеджер",
+              viewer: "Наблюдатель",
+            }[ev.actor_role] || "Система"}
+          </p>
+          {#if ev.intent_id || ev.case_id}<Button onclick={() => oninspect(ev)}>
+              {ev.intent_id ? "Открыть операцию" : "Открыть заказ"}
+            </Button>{/if}
+        </div>{:else}<p>Записей пока нет.</p>{/each}{/if}
+  </section>
+  {#if msg}<p class="action-feedback" role="status">{msg}</p>{/if}
 </div>
-{#if tab === "Профиль"}<h3>Профиль магазина</h3>
-  <label>
-    Порог ожидания, мин<input type="number" min="0" bind:value={minutes} />
-  </label><label>
-    Лимит менеджера, коп.<input type="number" min="0" bind:value={limit} />
-  </label><button onclick={() => act("profile")}>Проверить и сохранить</button>
-{:else if tab === "Модель"}<h3>ИИ-провайдер</h3>
-  <label>Адрес сервиса<input bind:value={endpoint} /></label><label>
-    Модель<input bind:value={model} />
-  </label><label>
-    Ключ<input
-      type="password"
-      autocomplete="off"
-      bind:value={credential}
-      placeholder={demo ? "Тестовое значение" : "API key"}
-    />
-  </label><button onclick={() => act("provider")}>
-    Сохранить черновик
-  </button><button disabled={!provider} onclick={() => act("check")}>
-    Проверить
-  </button><button disabled={!checked} onclick={() => act("activate")}>
-    Активировать
-  </button>
-{:else if tab === "Склад"}<h3>Внешний склад</h3>
-  <code>warehouse-availability@1.0.0</code>
-  <p>{skill?.active_revision ? "Подключён" : "Отключён"}</p>
-  <button onclick={() => act("skill")}>Проверить привязку</button><button
-    disabled={!ticket}
-    onclick={() => act("enable")}
-  >
-    Включить
-  </button><button
-    disabled={!skill?.active_revision}
-    onclick={() => act("disable")}
-  >
-    Отключить
-  </button>
-{:else if tab === "Граф"}<Graph />
-{:else}<h3>Журнал операций</h3>
-  <details>
-    <summary>Настроить глубину истории</summary><label>
-      Глубина истории<input type="number" min="1" max="50" bind:value={depth} />
-    </label><button onclick={() => act("policy")}>
-      Сохранить глубину истории
-    </button>
-  </details>
-  {#each events as ev}<p>
-      {new Date(ev.occurred_at).toLocaleString("ru")} · {{
-        SUCCEEDED: "Операция выполнена",
-        APPROVED: "Операция подтверждена",
-        REJECTED: "Операция отклонена",
-      }[ev.event_code] || ev.event_code} · {{
-        owner: "Владелец",
-        manager: "Менеджер",
-        viewer: "Наблюдатель",
-      }[ev.actor_role] || "Система"}
-    </p>{:else}<p>Записей пока нет.</p>{/each}{/if}
-<p aria-live="polite">{msg}</p>

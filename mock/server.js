@@ -423,6 +423,9 @@ function dispatch(s, path, method, b, h, q) {
       facts: [
         {
           fact_ref: "order",
+          ...(o.expected === "FIX_ORDER" || o.expected === "REFUND"
+            ? { object_ref: "pay_" + o.order }
+            : {}),
           source: "orders",
           fact_code: o.expected || "ORDER_STATUS",
           checked_at: now,

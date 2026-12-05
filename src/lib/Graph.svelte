@@ -1,4 +1,5 @@
 <script>
+  import { Button } from "@ui-sdk/svelte/button";
   import { SvelteFlow, Background, Controls } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onMount } from "svelte";
@@ -130,7 +131,7 @@
               {r}
             </option>{/each}
         </select>
-      </label>{#if n.kind !== "start"}<button
+      </label>{#if n.kind !== "start"}<Button
           onclick={() => {
             nodes = nodes.filter((x) => x.id !== n.id);
             edges = edges.filter((e) => e.source !== n.id && e.target !== n.id);
@@ -138,7 +139,7 @@
           }}
         >
           Удалить {n.id}
-        </button>{/if}{/each}{#each ["read", "condition", "response"] as kind}<button
+        </Button>{/if}{/each}{#each ["read", "condition", "response"] as kind}<Button
         onclick={() => {
           const id = crypto.randomUUID().slice(0, 8),
             ref = {
@@ -174,18 +175,18 @@
         }}
       >
         + {kind}
-      </button>{/each}
+      </Button>{/each}
   </details>
   <label>
     Тестовый заказ<select bind:value={sample} onchange={() => (preview = null)}>
       <option value="snap_b31">B31</option><option value="snap_b32">B32</option>
     </select>
-  </label><button onclick={() => act("preview")}>
+  </label><Button onclick={() => act("preview")}>
     Проверить черновик
-  </button><button disabled={!preview} onclick={() => act("publish")}>
+  </Button><Button disabled={!preview} onclick={() => act("publish")}>
     Опубликовать
-  </button>{/if}
-<p aria-live="polite">{message}</p>
+  </Button>{/if}
+{#if message}<p role="status">{message}</p>{/if}
 
 <style>
   .canvas {

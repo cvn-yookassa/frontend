@@ -1,6 +1,6 @@
 <script>
   import { replaceState } from "$app/navigation";
-  import { onMount, onDestroy } from "svelte";
+  import { tick, onMount, onDestroy } from "svelte";
   import {
     ArrowUp,
     ArrowUpRight,
@@ -24,6 +24,9 @@
     CornerDownLeft,
     Command,
   } from "lucide-svelte";
+  import { fly, fade } from "svelte/transition";
+  import { MediaQuery } from "svelte/reactivity";
+  const motion = new MediaQuery("(prefers-reduced-motion: reduce)", true);
   import { Button } from "@ui-sdk/svelte/button";
   import AgentActivity from "../lib/AgentActivity.svelte";
   import { readRun } from "../lib/run-stream";
@@ -64,6 +67,11 @@
   let finished = $derived(
     ["FAILED", "PARTIAL", "COMPLETE"].includes(run?.run_state),
   );
+  const access = {
+    owner: "Настройки, аудит и подтверждение операций",
+    manager: "Разбор заказов и операции в пределах лимита",
+    viewer: "Просмотр заказов, фактов и сводок",
+  };
   const roles = {
       owner: "Владелец",
       manager: "Менеджер",
@@ -173,9 +181,19 @@
       summary = await api("/v1/dashboard?run_id=" + sess.last_run_id);
     }
   }
-  let dialog;
+  let dialog = $state();
+  let panelTrigger;
+  async function closePanel() {
+    dialog?.close();
+    panel = "";
+    await tick();
+    if (panelTrigger?.isConnected) panelTrigger.focus();
+  }
   $effect(() => {
-    if (panel && dialog && !dialog.open) dialog.showModal();
+    if (panel && dialog && !dialog.open) {
+      panelTrigger = document.activeElement;
+      dialog.showModal();
+    }
   });
   let channel;
   onMount(() => {
@@ -351,7 +369,9 @@
         item.case_id +
         "/receipts?object_ref=" +
         encodeURIComponent(
-          intent?.object_ref || item.facts[0]?.object_ref || intent?.intent_id,
+          intent?.object_ref ||
+            item.facts.find((f) => f.object_ref)?.object_ref ||
+            intent?.intent_id,
         ),
     );
     extra =
@@ -391,78 +411,131 @@
 <svelte:head><title>OrderRescue — рабочее пространство</title></svelte:head>
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === "Escape") panel = "";
+    if (e.key === "Escape" && panel) {
+      e.preventDefault();
+      closePanel();
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === "k") {
       e.preventDefault();
       panel = panel === "history" ? "" : "history";
     }
   }}
 />
-<div class="shell" class:expanded>
+<div class="shell" class:expanded class:login-shell={screen === "login"}>
   <nav class="rail" aria-label="Навигация кабинета">
-    <button
+    <Button
       class="rail-toggle"
       aria-label={expanded ? "Свернуть панель" : "Раскрыть панель"}
       aria-expanded={expanded}
       onclick={() => (expanded = !expanded)}
       title={expanded ? "Свернуть панель" : "Раскрыть панель"}
     >
-      <PanelLeft size={19} /><span>Свернуть панель</span>
-    </button>
-    <button
+      <PanelLeft size={19} />{#if expanded}<span
+          in:fade={{ duration: motion.current ? 0 : 120 }}
+        >
+          Свернуть панель
+        </span>{/if}
+    </Button>
+    <Button
       class="rail-brand"
       aria-label="OrderRescue"
       onclick={reset}
       title="OrderRescue"
     >
-      <b class="mark"><Layers size={17} /></b><span>OrderRescue</span>
-    </button>
-    <button aria-label="Новый диалог" onclick={reset} title="Новый диалог">
-      <SquarePen size={18} /><span>Новый диалог</span>
-    </button>
-    <button
+      <b class="mark"><Layers size={17} /></b>{#if expanded}<span
+          in:fade={{ duration: motion.current ? 0 : 120 }}
+        >
+          OrderRescue
+        </span>{/if}
+    </Button>
+    <Button aria-label="Новый диалог" onclick={reset} title="Новый диалог">
+      <SquarePen size={18} />{#if expanded}<span
+          in:fade={{ duration: motion.current ? 0 : 120 }}
+        >
+          Новый диалог
+        </span>{/if}
+    </Button>
+    <Button
       aria-label="История диалогов"
       onclick={() => (panel = "history")}
       title="История диалогов"
     >
-      <Clock3 size={18} /><span>История диалогов</span>
-    </button>
+      <Clock3 size={18} />{#if expanded}<span
+          in:fade={{ duration: motion.current ? 0 : 120 }}
+        >
+          История диалогов
+        </span>{/if}
+    </Button>
     <div class="rail-bottom">
       {#if demo && expanded}<small class="demo"><i></i> Демо</small>{/if}
-      <button
-        aria-label={storeName}
-        disabled={!sess}
-        onclick={() => (panel = "account")}
-        title={storeName}
-      >
-        <Store size={18} /><span>{storeName}</span>
-      </button>
-      <button
-        aria-label="Аккаунт"
-        disabled={!sess}
-        onclick={() => (panel = "account")}
-        title="Аккаунт"
-      >
-        <UserRound size={18} /><span>Аккаунт</span>
-      </button>
+      {#if sess?.memberships.length > 1}<Button
+          aria-label={"Сменить магазин: " + storeName}
+          onclick={() => (panel = "stores")}
+          title={"Сменить магазин: " + storeName}
+        >
+          <Store size={18} />{#if expanded}<span
+              in:fade={{ duration: motion.current ? 0 : 120 }}
+            >
+              {storeName}
+            </span>{/if}
+        </Button>{/if}
+      {#if sess}<Button
+          class="account-trigger"
+          aria-label="Аккаунт"
+          aria-haspopup="dialog"
+          aria-expanded={panel === "account"}
+          onclick={() => (panel = "account")}
+          title={"Аккаунт · " + roles[sess.role]}
+        >
+          <b class="profile-avatar" aria-hidden="true">
+            <UserRound size={18} />
+          </b>
+          <span class="account-copy">
+            Аккаунт<small>{roles[sess.role]}</small>
+          </span>
+        </Button>{/if}
     </div>
   </nav>
   <div class="desk">
     <div class="scroll-area">
       <main class:conversation={screen === "chat"}>
-        {#if screen === "login"}<h1>Вход в кабинет</h1>
-          <a href="/auth/login">
-            Войти через Keycloak
-          </a>{#each personas as p}<form
-              method="post"
-              action="/auth/demo/start"
-            >
-              <input type="hidden" name="csrf_token" value={csrf} /><input
-                type="hidden"
-                name="persona_key"
-                value={p.persona_key}
-              /><button>{p.label} · {roles[p.role]}</button>
-            </form>{/each}
+        {#if screen === "login"}<section class="sign-in">
+            <h1>Вход в кабинет</h1>
+            {#if personas.length}<p>
+                Выберите магазин и роль для демонстрации.
+              </p>
+              {#each [...new Set(personas.map((p) => p.label))] as label}<section
+                  class="persona-group"
+                >
+                  <h2>{label}</h2>
+                  {#each personas.filter((p) => p.label === label) as p}<form
+                      method="post"
+                      action="/auth/demo/start"
+                    >
+                      <input
+                        type="hidden"
+                        name="csrf_token"
+                        value={csrf}
+                      /><input
+                        type="hidden"
+                        name="persona_key"
+                        value={p.persona_key}
+                      />
+                      <Button
+                        type="submit"
+                        class="persona-row"
+                        aria-label={"Войти: " + p.label + ", " + roles[p.role]}
+                      >
+                        <UserRound size={16} /><span>
+                          {roles[p.role]}<small>{access[p.role]}</small>
+                        </span><ChevronRight size={16} />
+                      </Button>
+                    </form>{/each}
+                </section>{/each}{/if}
+            {#if !demo || !personas.length}<a href="/auth/login">
+                Войти через Keycloak
+              </a>{/if}
+          </section>
         {:else if screen === "home"}
           <section class="welcome">
             <div class="signal" aria-hidden="true">
@@ -483,7 +556,7 @@
           </section>
         {/if}
         {#if screen === "chat"}<div class="chathead">
-            <button class="link" onclick={reset}>Кабинет</button><ChevronRight
+            <Button class="link" onclick={reset}>Кабинет</Button><ChevronRight
               size={13}
             />Диалог
           </div>
@@ -493,6 +566,7 @@
             pending={busy && !item && !intent && !finished}
           />
           {#if !item && !intent && run && (run.answer_text || finished) && extra !== "dashboard"}<div
+              in:fade={{ duration: motion.current ? 0 : 130 }}
               class="answer"
             >
               {#if finished}<h3>
@@ -510,40 +584,47 @@
               </p>
               {#if finished}
                 {#if run.cases.length}<h4>Заказы для проверки</h4>{/if}
-                {#each run.cases as c}<button
+                {#each run.cases as c}<Button
                     class="row"
                     onclick={() => guard(() => openCase(c.case_id))}
                   >
                     <b>{c.order_ref}</b><span>
                       {reason[c.reason_codes[0]] || "Проверить заказ"}
                     </span><ChevronRight size={15} />
-                  </button>{/each}
+                  </Button>{/each}
                 <div class="tools">
-                  <button onclick={() => guard(dashboard)}>
+                  <Button onclick={() => guard(dashboard)}>
                     Открыть сводку
-                  </button>{#if sess?.role !== "viewer"}<button
+                  </Button>{#if sess?.role !== "viewer"}<Button
                       onclick={() => guard(() => saveCmd("personal"))}
                     >
                       Сохранить команду
-                    </button>{#if sess.role === "owner"}<button
+                    </Button>{#if sess.role === "owner"}<Button
                         onclick={() => guard(() => saveCmd("shared"))}
                       >
                         Сохранить для команды
-                      </button>{/if}{/if}
+                      </Button>{/if}{/if}
                 </div>
               {/if}
             </div>{/if}
-          {#if item && !intent}<article>
-              <button
+          {#if item && !intent}<article
+              class="ui-stack"
+              in:fly={{ y: 5, duration: motion.current ? 0 : 130 }}
+            >
+              <Button
                 class="link"
                 onclick={() => {
+                  if (!run) {
+                    reset();
+                    return;
+                  }
                   item = null;
                   intent = null;
                   extra = "";
                 }}
               >
-                ← К результатам разбора
-              </button>
+                ← {run ? "К результатам разбора" : "В кабинет"}
+              </Button>
               <h3>Заказ {item.order_ref}</h3>
               <p>{reason[item.reason_codes[0]] || "Состояние согласовано"}</p>
               {#each item.facts as f}<div class="fact">
@@ -571,21 +652,29 @@
                       disabled={full}
                       bind:value={amount}
                     />
-                  </label>{/if}{#each item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<button
+                  </label>{/if}{#each item.ui?.ui_version === "ui.v1" && ["fact_card", "action_card"].includes(item.ui.component) ? item.possible_actions : [] as a}<Button
                     onclick={() => guard(() => prepare(a))}
                   >
                     {action[a]}
-                  </button>{/each}{/if}
+                  </Button>{/each}{/if}
               {#if item.flow_path}<div class="logs">
                   {item.flow_path.join(" → ")} · {item.flow_outcome}
-                </div>{/if}{#if run}<button
+                </div>{/if}{#if run}<Button
                   class="link"
                   onclick={() => guard(evidence)}
                 >
                   История заказа
-                </button>{/if}
+                </Button>{/if}{#if item.facts.some((f) => f.object_ref)}<Button
+                  onclick={() => guard(receipt)}
+                >
+                  Проверить чек
+                </Button>{/if}
             </article>{/if}
-          {#if intent}<article aria-live="polite">
+          {#if intent}<article
+              class="ui-stack"
+              in:fade={{ duration: motion.current ? 0 : 130 }}
+              aria-live="polite"
+            >
               {#if intent.ui && !supported(intent.ui)}<p>
                   Получена новая версия карточки. Доступны проверенные факты.
                 </p>{/if}
@@ -624,8 +713,11 @@
                   >
                     {approveLabel[intent.preview?.type || intent.type] ||
                       "Подтвердить операцию"}
-                  </Button>{:else}<p>Требуется владелец магазина</p>
-                  <button
+                  </Button>{:else if sess.role === "viewer"}<p>
+                    Операция ожидает подтверждения сотрудником с правом
+                    согласования.
+                  </p>{:else}<p>Требуется владелец магазина</p>
+                  <Button
                     onclick={() =>
                       guard(async () => {
                         await navigator.clipboard.writeText(
@@ -635,27 +727,27 @@
                       })}
                   >
                     Скопировать ссылку владельцу
-                  </button>{/if}{#if sess?.role !== "viewer"}<button
+                  </Button>{/if}{#if sess?.role !== "viewer"}<Button
                     onclick={() => guard(() => decide("reject"))}
                   >
                     Отклонить
-                  </button>{/if}
-              {:else if intent.intent_state === "UNKNOWN" || intent.intent_state === "SUBMITTED"}<button
+                  </Button>{/if}
+              {:else if sess.role !== "viewer" && (intent.intent_state === "UNKNOWN" || intent.intent_state === "SUBMITTED")}<Button
                   disabled={busy}
                   onclick={() => guard(() => decide("reconcile"))}
                 >
                   Сверить исход
-                </button>
-              {:else if intent.intent_state === "SUCCEEDED" && item}<button
+                </Button>
+              {:else if intent.intent_state === "SUCCEEDED" && item}<Button
                   onclick={() => guard(receipt)}
                 >
                   Проверить чек
-                </button>{#if ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type) && sess.role !== "viewer"}<button
+                </Button>{#if ["ISSUE_PAYMENT", "ISSUE_INVOICE"].includes(intent.preview?.type) && sess.role !== "viewer"}<Button
                     onclick={() => guard(() => prepare("SEND_MESSAGE"))}
                   >
                     Подготовить отправку ссылки
-                  </button>{/if}{/if}
-              {#if run}<button
+                  </Button>{/if}{/if}
+              {#if run}<Button
                   class="link"
                   onclick={() => {
                     item = null;
@@ -665,7 +757,7 @@
                   }}
                 >
                   Вернуться к заказам
-                </button>{/if}
+                </Button>{/if}
             </article>{/if}
           {#if extra === "dashboard" && summary}<Dashboard
               value={summary}
@@ -682,32 +774,32 @@
             </p>{/if}{/if}
         {#if screen === "home"}<div class="suggest">
             {#each [[Layers, "Разобрать заказы"], [Activity, "Сводка магазина"], [RotateCcw, "Проверить возвраты"]] as opt}{@const OptIcon =
-                opt[0]}<button onclick={() => guard(() => ask(opt[1]))}>
+                opt[0]}<Button onclick={() => guard(() => ask(opt[1]))}>
                 <OptIcon size={14} />{opt[1]}
-              </button>{/each}
+              </Button>{/each}
           </div>
           <section class="recent">
             <div class="sectionhead">
               <h3>Последние диалоги</h3>
-              <button class="link" onclick={() => (panel = "history")}>
+              <Button class="link" onclick={() => (panel = "history")}>
                 Все <ArrowUpRight size={13} />
-              </button>
+              </Button>
             </div>
-            {#each history.slice(0, 3) as chat}<button
+            {#each history.slice(0, 3) as chat}<Button
                 class="row"
                 onclick={() => guard(() => openRun(chat.id, chat.name))}
               >
                 <MessageSquare size={17} /><strong>{chat.name}</strong><small>
                   {chat.time}
                 </small><ChevronRight size={14} />
-              </button>{:else}<p class="empty">
+              </Button>{:else}<p class="empty">
                 <MessageSquare size={17} /> Здесь появятся ваши разборы заказов
-              </p>{/each}{#each commands as c}<button
+              </p>{/each}{#each commands as c}<Button
                 onclick={() =>
                   guard(() => ask("Ежедневный разбор", c.command_id))}
               >
                 Ежедневный разбор
-              </button>{/each}
+              </Button>{/each}
           </section>{/if}
         {#if error}<p role="alert" class="error">{error}</p>{/if}
       </main>
@@ -731,121 +823,181 @@
             }
           }}></textarea>
 
-        <button
+        <Button
+          type="submit"
           class="send"
           aria-label="Отправить"
           disabled={!input.trim() || busy}
         >
           <ArrowUp size={19} />
-        </button>
+        </Button>
       </form>
     {/if}
   </div>
 </div>
 {#if panel}<dialog
     bind:this={dialog}
-    aria-label={panel === "history" ? "История диалогов" : "Настройки кабинета"}
-    oncancel={() => (panel = "")}
+    class:compact-sheet={panel === "account" || panel === "stores"}
+    class:wide-rail={expanded}
+    aria-labelledby="panel-heading"
+    onclick={(event) => {
+      if (event.target === dialog) {
+        const r = dialog.getBoundingClientRect();
+        if (
+          event.clientX < r.left ||
+          event.clientX > r.right ||
+          event.clientY < r.top ||
+          event.clientY > r.bottom
+        )
+          closePanel();
+      }
+    }}
+    oncancel={(e) => {
+      e.preventDefault();
+      closePanel();
+    }}
   >
-    <aside>
-      <div class="sectionhead">
-        <h2>
-          {panel === "history"
-            ? "Диалоги"
-            : panel === "admin"
-              ? "Настройки магазина"
-              : "Аккаунт"}
-        </h2>
-        <button class="icon" aria-label="Закрыть" onclick={() => (panel = "")}>
-          <X size={18} />
-        </button>
-      </div>
-      {#if panel === "history"}<button onclick={reset}>
-          <SquarePen size={15} /> Новый диалог
-        </button><label>
-          Поиск<input bind:value={filter} placeholder="Название диалога" />
-        </label>{#each history.filter((c) => c.name
-            .toLowerCase()
-            .includes(filter.toLowerCase())) as c}<button
-            class="row"
-            onclick={() => guard(() => openRun(c.id, c.name))}
-          >
-            {c.name}
-          </button>{:else}<p>Диалогов нет</p>{/each}
-      {:else if panel === "admin"}<Admin tenant={sess.active_tenant} />
-      {:else if sess}<p>{storeName} · {roles[sess.role]}</p>
-        <label>
-          Магазин<select
-            aria-label="Магазин"
-            value={sess.active_tenant}
-            onchange={(e) => guard(() => switchStore(e.currentTarget.value))}
-          >
-            {#each sess.memberships as m}<option value={m.tenant_ref}>
-                {m.label}
-              </option>{/each}
-          </select>
-        </label><label>
-          Тема<select bind:value={theme} onchange={applyTheme}>
-            <option value="system">Системная</option><option value="light">
-              Светлая
-            </option><option value="dark">Тёмная</option>
-          </select>
-        </label>{#if sess.role === "owner"}<button
-            onclick={() => (panel = "admin")}
-          >
-            <SlidersHorizontal size={16} /> Настройки магазина
-          </button>{/if}{#if demo}<details>
-            <summary>
-              Условия демо
-            </summary>{#if sess.role === "owner" && sess.active_tenant === "beta"}<button
-                onclick={() =>
-                  guard(async () => {
-                    await api("/v1/mock/refund-request", {});
-                    reset();
-                    await ask("Проверить возвраты");
-                  })}
-              >
-                Зарегистрировать второй запрос B31
-              </button>{/if}<label>
-              <input
-                type="checkbox"
-                bind:checked={partial}
-                onchange={() =>
-                  guard(() => api("/v1/mock/conditions", { partial, unknown }))}
-              />Склад недоступен
-            </label><label>
-              <input
-                type="checkbox"
-                bind:checked={unknown}
-                onchange={() =>
-                  guard(() => api("/v1/mock/conditions", { partial, unknown }))}
-              />Потерян ответ исполнителя
-            </label><label>
-              Состояние чека<select
-                bind:value={receiptState}
-                onchange={() =>
-                  guard(() =>
-                    api("/v1/mock/conditions", {
-                      partial,
-                      unknown,
-                      receiptState,
-                    }),
-                  )}
-              >
-                {#each [["available", "Доступен"], ["empty", "Пусто"], ["stale", "Устарел"], ["unavailable", "Недоступен"]] as v}<option
-                    value={v[0]}
-                  >
-                    {v[1]}
-                  </option>{/each}
-              </select>
-            </label>
-          </details>{/if}
-        <form action="/auth/logout" method="post">
-          <input
-            type="hidden"
-            name="csrf_token"
-            value={sess.csrf_token}
-          /><button><LogOut size={15} /> Сменить аккаунт</button>
-        </form>{/if}{#if error}<p role="alert">{error}</p>{/if}
-    </aside>
+    {#key panel}<aside in:fly={{ y: 6, duration: motion.current ? 0 : 150 }}>
+        <div class="sectionhead">
+          <h2 id="panel-heading">
+            {panel === "history"
+              ? "Диалоги"
+              : panel === "admin"
+                ? "Настройки магазина"
+                : panel === "stores"
+                  ? "Сменить магазин"
+                  : "Аккаунт"}
+          </h2>
+          <Button class="icon" aria-label="Закрыть" onclick={closePanel}>
+            <X size={18} />
+          </Button>
+        </div>
+        {#if panel === "history"}<Button onclick={reset}>
+            <SquarePen size={15} /> Новый диалог
+          </Button><label>
+            Поиск<input bind:value={filter} placeholder="Название диалога" />
+          </label>{#each history.filter((c) => c.name
+              .toLowerCase()
+              .includes(filter.toLowerCase())) as c}<Button
+              class="row"
+              onclick={() => guard(() => openRun(c.id, c.name))}
+            >
+              {c.name}
+            </Button>{:else}<p>Диалогов нет</p>{/each}
+        {:else if panel === "admin" && sess?.role === "owner"}<Admin
+            tenant={sess.active_tenant}
+            oninspect={(event) =>
+              guard(async () => {
+                reset();
+                if (event.intent_id) {
+                  replaceState(
+                    "/?intent=" + encodeURIComponent(event.intent_id),
+                    {},
+                  );
+                  await boot();
+                } else {
+                  screen = "chat";
+                  title = "История заказа";
+                  await openCase(event.case_id);
+                }
+              })}
+          />
+        {:else if panel === "stores" && sess}
+          <div class="store-options">
+            {#each sess.memberships as m}
+              {#if m.tenant_ref === sess.active_tenant}<div
+                  class="menu-row selected-store"
+                >
+                  <Store size={16} /><span>
+                    {m.label}<small>Текущий магазин</small>
+                  </span><Check size={16} />
+                </div>
+              {:else}<Button
+                  class="menu-row"
+                  onclick={() => guard(() => switchStore(m.tenant_ref))}
+                >
+                  <Store size={16} /><span>
+                    {m.label}<small>{roles[m.role]}</small>
+                  </span><ChevronRight size={16} />
+                </Button>{/if}
+            {/each}
+          </div>
+        {:else if sess}
+          <div class="identity">
+            <b class="profile-avatar"><UserRound size={18} /></b>
+            <div>
+              <strong>{roles[sess.role]}</strong><small>{storeName}</small>
+            </div>
+          </div>
+          <p class="role-scope">{access[sess.role]}</p>
+          <label class="appearance-field">
+            Тема<select bind:value={theme} onchange={applyTheme}>
+              <option value="system">Системная</option><option value="light">
+                Светлая
+              </option><option value="dark">Тёмная</option>
+            </select>
+          </label>{#if sess.role === "owner"}<Button
+              onclick={() => (panel = "admin")}
+            >
+              <SlidersHorizontal size={16} /> Настройки магазина
+            </Button>{/if}{#if demo}<details>
+              <summary>
+                Условия демо
+              </summary>{#if sess.role === "owner" && sess.active_tenant === "beta"}<Button
+                  onclick={() =>
+                    guard(async () => {
+                      await api("/v1/mock/refund-request", {});
+                      reset();
+                      await ask("Проверить возвраты");
+                    })}
+                >
+                  Зарегистрировать второй запрос B31
+                </Button>{/if}<label>
+                <input
+                  type="checkbox"
+                  bind:checked={partial}
+                  onchange={() =>
+                    guard(() =>
+                      api("/v1/mock/conditions", { partial, unknown }),
+                    )}
+                />Склад недоступен
+              </label><label>
+                <input
+                  type="checkbox"
+                  bind:checked={unknown}
+                  onchange={() =>
+                    guard(() =>
+                      api("/v1/mock/conditions", { partial, unknown }),
+                    )}
+                />Потерян ответ исполнителя
+              </label><label>
+                Состояние чека<select
+                  bind:value={receiptState}
+                  onchange={() =>
+                    guard(() =>
+                      api("/v1/mock/conditions", {
+                        partial,
+                        unknown,
+                        receiptState,
+                      }),
+                    )}
+                >
+                  {#each [["available", "Доступен"], ["empty", "Пусто"], ["stale", "Устарел"], ["unavailable", "Недоступен"]] as v}<option
+                      value={v[0]}
+                    >
+                      {v[1]}
+                    </option>{/each}
+                </select>
+              </label>
+            </details>{/if}
+          <form class="switch-account" action="/auth/logout" method="post">
+            <input
+              type="hidden"
+              name="csrf_token"
+              value={sess.csrf_token}
+            /><Button type="submit">
+              <LogOut size={15} /> Сменить аккаунт
+            </Button>
+          </form>{/if}{#if error}<p role="alert">{error}</p>{/if}
+      </aside>{/key}
   </dialog>{/if}

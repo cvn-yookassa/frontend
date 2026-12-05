@@ -1,4 +1,5 @@
 <script>
+  import { Button } from "@ui-sdk/svelte/button";
   import { request } from "./api";
   let { value, run, role, oncase, onchange, onsave, reasons } = $props();
   let segment = $state("all"),
@@ -44,7 +45,7 @@
   }
 </script>
 
-<article>
+<article class="ui-stack">
   <h3>Сводка магазина</h3>
   <p>
     <b>{value.totals.exception_orders} из {value.totals.eligible_orders}</b> заказов
@@ -66,22 +67,22 @@
           {reasons[reason] || reason}
         </option>{/each}
     </select>
-  </label>{#each run.cases.filter((c) => segment === "all" || c.reason_codes.includes(segment)) as c}<button
+  </label>{#each run.cases.filter((c) => segment === "all" || c.reason_codes.includes(segment)) as c}<Button
       onclick={() => oncase(c.case_id)}
     >
       Открыть заказ {c.order_ref}
-    </button>{/each}
-  {#if role === "owner"}<button onclick={() => save("layout")}>
+    </Button>{/each}
+  {#if role === "owner"}<Button onclick={() => save("layout")}>
       Сохранить вид
-    </button>{/if}{#if role !== "viewer"}<details>
+    </Button>{/if}{#if role !== "viewer"}<details>
       <summary>Добавить замер</summary><label>
         Вручную, с<input type="number" min="1" bind:value={manual} />
       </label><label>
         С помощником, с<input type="number" min="1" bind:value={assisted} />
-      </label><button onclick={() => save("pair")}>Сохранить пару</button>
+      </label><Button onclick={() => save("pair")}>Сохранить пару</Button>
     </details>{/if}
-  {#if role !== "viewer"}<button onclick={onsave}>
+  {#if role !== "viewer"}<Button onclick={onsave}>
       Сохранить команду
-    </button>{/if}
-  <p aria-live="polite">{msg}</p>
+    </Button>{/if}
+  {#if msg}<p role="status">{msg}</p>{/if}
 </article>

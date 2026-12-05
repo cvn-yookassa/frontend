@@ -683,3 +683,329 @@ button.send:hover {
 .conversation .tools button {
   font-size: 12px;
 }
+
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --control: 40px;
+  --radius: 8px;
+  --icon: 16px;
+}
+button {
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+}
+button svg {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+}
+button[data-pending] {
+  cursor: progress;
+}
+.rail {
+  padding: var(--space-3) var(--space-2);
+  gap: var(--space-1);
+}
+.rail button {
+  min-height: 44px;
+  gap: var(--space-3);
+}
+.rail button svg {
+  width: 18px;
+  height: 18px;
+}
+.rail-bottom {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+  gap: var(--space-1);
+}
+.profile-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ink);
+}
+.expanded .rail button {
+  padding: 0 var(--space-2);
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  justify-items: center;
+  text-align: left;
+}
+.expanded .rail button > span {
+  justify-self: start;
+}
+.account-copy {
+  font-weight: 550;
+  line-height: 1.25;
+}
+.account-copy small,
+.identity small,
+.menu-row small,
+.persona-row small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--mute);
+}
+dialog aside {
+  padding: var(--space-6);
+  box-shadow: none;
+}
+dialog .sectionhead {
+  min-height: var(--control);
+  margin-bottom: var(--space-4);
+  gap: var(--space-4);
+}
+dialog .sectionhead h2,
+.persona-group h2 {
+  font-size: 20px;
+  letter-spacing: -0.035em;
+  margin: 0;
+}
+dialog .sectionhead .icon {
+  width: var(--control);
+  height: var(--control);
+  padding: 0;
+}
+dialog.compact-sheet {
+  inset: auto auto var(--space-3) 70px;
+  margin: 0;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  height: auto;
+  max-height: calc(100dvh - 24px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 8px 32px #0002;
+}
+dialog.compact-sheet.wide-rail {
+  left: 220px;
+}
+dialog.compact-sheet::backdrop {
+  background: #12131818;
+}
+.compact-sheet aside {
+  padding: var(--space-4);
+  min-height: 0;
+}
+.identity,
+.menu-row,
+.persona-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: left;
+}
+.identity {
+  padding: var(--space-3);
+  background: var(--soft);
+  border-radius: var(--radius);
+}
+.identity .profile-avatar {
+  background: var(--card);
+}
+.role-scope {
+  font-size: 13px;
+  margin: var(--space-3) 0 var(--space-4);
+  color: var(--mute);
+}
+.compact-sheet .appearance-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.compact-sheet .appearance-field select {
+  margin: 0;
+  width: auto;
+}
+.compact-sheet details {
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--line);
+}
+.switch-account {
+  margin: var(--space-3) 0 0;
+}
+.switch-account button {
+  width: 100%;
+  min-height: var(--control);
+}
+.menu-row,
+.persona-row {
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  justify-content: flex-start;
+}
+.menu-row > span,
+.persona-row > span {
+  flex: 1;
+}
+.selected-store {
+  background: var(--soft);
+  border-radius: var(--radius);
+}
+.store-options,
+.persona-group {
+  display: grid;
+  gap: var(--space-1);
+}
+.login-shell {
+  display: block;
+}
+.login-shell .rail {
+  display: none;
+}
+.login-shell .desk {
+  height: 100%;
+}
+.sign-in {
+  max-width: 500px;
+  margin: auto;
+}
+.sign-in h1 {
+  font-size: 36px;
+}
+.sign-in > p {
+  color: var(--mute);
+}
+.persona-group {
+  margin: var(--space-6) 0;
+}
+.persona-group h2 {
+  padding: var(--space-2) var(--space-3);
+  font-size: 16px;
+}
+.persona-row {
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.tabs {
+  gap: var(--space-2);
+  margin-block: var(--space-4);
+}
+.audit-event {
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.audit-event p {
+  margin: 0 0 var(--space-2);
+}
+dialog input:not([type="checkbox"]),
+dialog select,
+.tabs button {
+  min-height: var(--control);
+}
+@media (max-width: 600px) {
+  .rail {
+    padding: var(--space-2) 2px;
+  }
+  dialog.compact-sheet,
+  dialog.compact-sheet.wide-rail {
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  dialog.compact-sheet::backdrop {
+    background: #18191855;
+  }
+  dialog aside {
+    padding: var(--space-4);
+  }
+}
+
+/* Spacing belongs to the group so wrapping and conditional fields retain the rhythm. */
+.admin-layout {
+  display: grid;
+  gap: var(--space-6);
+}
+.admin-layout .tabs {
+  margin: 0;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.ui-stack {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
+.ui-stack > :is(h3, h4, p, small, label, details, .fact, .link, .tools),
+.conversation .ui-stack > :is(h3, .link) {
+  margin: 0;
+}
+.ui-stack > h3 {
+  font-size: 18px;
+  line-height: 1.35;
+  letter-spacing: -0.03em;
+}
+.ui-stack > button {
+  justify-self: start;
+  max-width: 100%;
+  min-height: var(--control);
+}
+.ui-stack > code {
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ui-stack label input:not([type="checkbox"]),
+.ui-stack label select {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.ui-stack details[open] > :is(label, button) {
+  margin: var(--space-3) 0 0;
+}
+.ui-stack details[open] > button + button {
+  margin-left: var(--space-2);
+}
+.action-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.action-group button {
+  min-height: var(--control);
+}
+.action-feedback {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.compact-sheet aside {
+  display: grid;
+  gap: var(--space-4);
+}
+.compact-sheet aside > :is(.sectionhead, .role-scope, label, details, form) {
+  margin: 0;
+}
+.compact-sheet aside > button {
+  min-height: var(--control);
+}
+.conversation article.ui-stack {
+  padding: var(--space-6);
+}
+@media (max-width: 600px) {
+  .conversation article.ui-stack {
+    padding: var(--space-4);
+  }
+}

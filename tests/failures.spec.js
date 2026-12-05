@@ -17,8 +17,8 @@ test("неполный источник, смена контекста и поз
   const old = await (await page.request.get("/v1/session")).json();
   const other = await context.newPage();
   await other.goto("/");
-  await other.getByRole("button", { name: "Аккаунт", exact: true }).click();
-  await other.getByLabel("Магазин", { exact: true }).selectOption("beta");
+  await other.getByRole("button",{name:/Сменить магазин/}).click();
+  await other.getByRole("button",{name:/Beta Gadgets/}).click();
   await expect(page.getByRole("navigation").getByRole("button", { name: /Beta/ })).toBeVisible();
   const late = await page.request.post("/v1/commands", {
     headers: {

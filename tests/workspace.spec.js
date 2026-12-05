@@ -64,5 +64,5 @@ test("Beta: склад, публикация графа и модель", async 
   await page.getByRole("button", { name: "Сохранить черновик" }).click();
   await page.getByRole("button", { name: "Проверить", exact: true }).click();
   await page.getByRole("button", { name: "Активировать" }).click();
-  await expect(page.getByText("Готово", { exact: true })).toBeVisible();
+  await expect(page.getByText("Модель активирована", { exact: true })).toBeVisible();
 });
