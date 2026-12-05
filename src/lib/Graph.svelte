@@ -1,0 +1,12 @@
+<script>
+import {SvelteFlow,Background,Controls} from '@xyflow/svelte';import '@xyflow/svelte/dist/style.css';import {onMount} from 'svelte';import {request} from './api';import fixtures from './fixtures.json';
+const url='/v1/response-flows/order_triage',base=fixtures.http_examples.find(x=>x.id==='flow_draft').request.definition;
+let nodes=$state([]),edges=$state([]),draft=$state(0),published=$state(0),preview=$state(null),sample=$state('snap_b31'),message=$state(''),ready=$state(false);
+function load(g){nodes=g.nodes.map((n,i)=>({...n,position:{x:i*130,y:i%2*55},data:{label:n.ref}}));edges=g.edges.map((e,i)=>({id:'e'+i,source:e.from,target:e.to,label:e.port}));preview=null}
+onMount(async()=>{try{const r=await request(url);load(r.draft?.definition||r.published?.definition||base);draft=r.draft?.revision||0;published=r.published?.revision||0;ready=true}catch(e){message=e.message}});
+function def(){return {version:1,entry:'start',nodes:nodes.map(({id,kind,ref})=>({id,kind,ref})),edges:edges.map(e=>({from:e.source,port:e.label||'next',to:e.target}))}}
+async function act(action){try{if(action==='preview'){const g=await request(url+'/draft',{definition:def()},{method:'PUT',headers:draft?{'If-Match':'"'+draft+'"'}:{'If-None-Match':'*'}});draft=g.revision;preview=await request(url+'/preview',{draft_revision:draft,snapshot_ref:sample});message=preview.path.join(' → ')}else{const r=await request(url+'/publish',{draft_revision:draft,expected_published_revision:published,preview_id:preview.preview_id});published=r.revision;message='Опубликована версия '+published;preview=null}}catch(e){message=e.message}}
+</script>
+<h3>Сценарий ответа</h3>{#if ready}<div class="canvas"><SvelteFlow bind:nodes bind:edges fitView onconnect={()=>preview=null}><Background/><Controls/></SvelteFlow></div>
+{#each edges as edge}<label>{edge.source} / {edge.label}<select bind:value={edge.target} onchange={()=>preview=null}>{#each nodes as n}<option value={n.id}>{n.ref}</option>{/each}</select></label>{/each}
+<label>Тестовый заказ<select bind:value={sample} onchange={()=>preview=null}><option value="snap_b31">B31</option><option value="snap_b32">B32</option></select></label><button onclick={()=>act('preview')}>Проверить черновик</button><button disabled={!preview} onclick={()=>act('publish')}>Опубликовать</button>{/if}<p aria-live="polite">{message}</p><style>.canvas{height:250px;border:1px solid var(--line);background:#fafafa}</style>
