@@ -80,7 +80,8 @@ export const delivery = {
   FAILED: "не удалось доставить",
 };
 export const errors = {
-  SESSION_CONTEXT_CHANGED: "Магазин сменился. Диалог начат заново.",
+  SESSION_CONTEXT_CHANGED: "Сессия обновилась. Проверьте магазин и повторите действие.",
+  CSRF_INVALID: "Сессия обновилась. Обновите страницу и повторите действие.",
   APPROVER_REQUIRED: "Нужно подтверждение владельца магазина.",
   VERSION_CHANGED: "Данные заказа изменились. Откройте заказ заново.",
   OBJECT_NOT_FOUND: "Объект недоступен.",

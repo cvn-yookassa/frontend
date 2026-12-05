@@ -13,8 +13,9 @@ test("Геометрия навигации и карточки аккаунта
       const menu = page.getByRole("button", { name: "Открыть меню" });
       await menu.click();
       const sheet = page.getByRole("dialog", { name: "Меню" });
-      await sheet.getByRole("button", { name: "История диалогов" }).click();
-      await expect(page.getByRole("dialog", { name: "Диалоги" })).toBeVisible();
+      await expect(
+        sheet.getByRole("region", { name: "Недавние диалоги" }),
+      ).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(menu).toBeFocused();
       await account.click();
@@ -142,11 +143,11 @@ test("Интервалы полей и действий владельца на 
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Настройки магазина" }).click();
-  await page.getByRole("tab", { name: "Подключения" }).click();
+  await page.getByRole("tab", { name: "ИИ-провайдеры" }).click();
   for (const width of [360, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     const dimensions = await page
-      .getByRole("tabpanel", { name: "Подключения" })
+      .getByRole("tabpanel", { name: "ИИ-провайдеры" })
       .locator("article")
       .first()
       .evaluate((group) => {

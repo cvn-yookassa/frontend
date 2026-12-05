@@ -43,6 +43,7 @@
   import CaseCard from "../lib/CaseCard.svelte";
   import OperationCard from "../lib/OperationCard.svelte";
   import Dashboard from "../lib/Dashboard.svelte";
+  import WorkspaceSearch from "../lib/WorkspaceSearch.svelte";
   import StoreSettings from "../lib/StoreSettings.svelte";
   import { readRun } from "../lib/run-stream";
   import { operation } from "../lib/client";
@@ -62,7 +63,7 @@
     history = $state([]),
     personas = $state([]),
     csrf = $state(""),
-    filter = $state(""),
+    workspaceSearch = $state(),
     theme = $state("system"),
     commands = $state([]),
     summary = $state(null),
@@ -102,17 +103,42 @@
     { icon: RotateCcw, text: "Проверить возвраты" },
   ]);
 
-  function push(entry) {
-    thread.push({ key: ++seq, ...entry });
-    const e = thread[thread.length - 1];
-    reveal(e.key);
-    return e;
+  let scrollArea = $state();
+  let following = $state(true);
+  let previousScrollTop = 0;
+  function scrollToLatest() {
+    following = true;
+    if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
   }
-  async function reveal(key) {
-    await tick();
-    document
-      .querySelector(`[data-entry="${key}"]`)
-      ?.scrollIntoView({ block: "start", behavior: ms(1) ? "smooth" : "auto" });
+  function trackScroll() {
+    if (screen !== "chat" || !scrollArea) return;
+    const { scrollTop, clientHeight, scrollHeight } = scrollArea;
+    if (scrollHeight - clientHeight - scrollTop <= 4) following = true;
+    else if (scrollTop < previousScrollTop - 1) following = false;
+    previousScrollTop = scrollTop;
+  }
+  function followThread(element) {
+    following = true;
+    let frame;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (following && element.isConnected) scrollToLatest();
+      });
+    });
+    observer.observe(element);
+    observer.observe(scrollArea || element.closest(".scroll-area"));
+    return {
+      destroy() {
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+      },
+    };
+  }
+  function push(entry) {
+    if (entry.type === "user") following = true;
+    thread.push({ key: ++seq, ...entry });
+    return thread[thread.length - 1];
   }
   function say(text, extra = {}) {
     return push({ type: "note", text, ...extra });
@@ -277,8 +303,9 @@
         return say("Журнал действий доступен владельцу магазина.");
       return audit(match?.[1]?.toUpperCase() || "");
     }
-    if (dash && run && finished) return dashboard();
+    if (!demo && dash && run && finished) return dashboard();
     if (
+      (!demo || !/склад|статус|отч[её]т|итог|остатк|вернуть/i.test(text)) &&
       !match &&
       !dash &&
       !command &&
@@ -296,10 +323,12 @@
     const token = epoch;
     busy = true;
     try {
-      const r = await api(
-        "/v1/runs",
-        command ? { command_id: command } : { kind: "scan_exceptions", period },
-      );
+      const r = await api("/v1/runs", {
+        ...(command
+          ? { command_id: command }
+          : { kind: "scan_exceptions", period }),
+        ...(demo ? { request_text: text } : {}),
+      });
       if (token !== epoch) return;
       const e = await openRun(r.run_id, r.poll_after_ms);
       if (!e?.run || token !== epoch) return;
@@ -529,26 +558,66 @@
     }
     if ((e.ctrlKey || e.metaKey) && e.key === "k") {
       e.preventDefault();
-      panel = panel === "history" ? "" : "history";
+      workspaceSearch?.focus();
     }
   }}
 />
 
 {#snippet railLabel(text)}
-  {#if expanded}<span in:fade={{ duration: ms(120) }}>{text}</span>{/if}
+  {#if expanded}<span
+      class="min-w-0 truncate text-[13px]"
+      in:fade={{ duration: ms(120) }}
+    >
+      {text}
+    </span>{/if}
 {/snippet}
 
-{#snippet navItem(Icon, label, action, mobile, current = false)}
+{#snippet navItem(
+  Icon,
+  label,
+  action,
+  mobile,
+  current = false,
+  accessibleName = label,
+)}
   <Button
     class={mobile ? ui.row + " justify-start px-2" : ""}
-    aria-label={label}
+    aria-label={accessibleName}
     aria-current={current ? "page" : undefined}
-    title={label}
+    title={accessibleName}
     onclick={action}
   >
     <Icon class="size-[18px] shrink-0" />
     {#if mobile}{label}{:else}{@render railLabel(label)}{/if}
   </Button>
+{/snippet}
+{#snippet recentChats(mobile)}
+  {#if history.length}
+    <section
+      aria-label="Недавние диалоги"
+      class="min-h-0 min-w-0 overflow-y-auto border-t border-line pt-3"
+    >
+      <h2 class="mb-1 px-2 text-xs font-medium text-mute">Недавние</h2>
+      {#each history.slice(0, 5) as chat (chat.id)}
+        <button
+          title={chat.name}
+          class="flex min-h-10 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left text-sm hover:bg-soft"
+          onclick={() =>
+            guard(async () => {
+              if (mobile) await closePanel();
+              reset();
+              screen = "chat";
+              push({ type: "user", text: chat.name });
+              await openRun(chat.id);
+            })}
+        >
+          <MessageSquare class="size-[18px] shrink-0" /><span class="truncate">
+            {chat.name}
+          </span>
+        </button>
+      {/each}
+    </section>
+  {/if}
 {/snippet}
 {#snippet mainLinks(mobile)}
   {@render navItem(
@@ -560,12 +629,6 @@
     },
     mobile,
     screen === "home",
-  )}
-  {@render navItem(
-    Clock3,
-    "История диалогов",
-    () => (panel = "history"),
-    mobile,
   )}
   {#if sess?.role === "owner"}
     {@render navItem(
@@ -592,9 +655,11 @@
   {#if sess?.memberships.length > 1}
     {@render navItem(
       Store,
-      "Сменить магазин: " + storeName,
+      "Сменить магазин",
       () => (panel = "stores"),
       mobile,
+      false,
+      "Сменить магазин: " + storeName,
     )}
   {/if}
 {/snippet}
@@ -602,7 +667,7 @@
 <div class="flex h-dvh overflow-hidden bg-paper text-ink">
   <nav
     class={cx(
-      "rail flex max-md:hidden shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-card p-2 transition-[width] duration-150 [&_button]:flex [&_button]:h-11 [&_button]:shrink-0 [&_button]:items-center [&_button]:gap-3 [&_button]:rounded-lg [&_button]:px-[13px] [&_button]:text-left [&_button]:hover:bg-soft [&_button[aria-current=page]]:bg-soft [&_svg]:size-[18px] [&_svg]:shrink-0",
+      "rail flex max-md:hidden shrink-0 flex-col gap-1 overflow-y-auto overflow-x-hidden border-r border-line bg-card p-2 transition-[width] duration-150 [&_button]:flex [&_button]:h-11 [&_button]:shrink-0 [&_button]:items-center [&_button]:gap-3 [&_button]:rounded-lg [&_button]:px-[13px] [&_button]:text-left [&_button]:hover:bg-soft [&_button[aria-current=page]]:bg-soft [&_svg]:size-[18px] [&_svg]:shrink-0",
       expanded ? "w-[220px]" : "w-[60px]",
       (screen === "login" || screen === "loading") && "hidden",
     )}
@@ -617,18 +682,11 @@
     >
       <PanelLeft />{@render railLabel("Свернуть панель")}
     </Button>
-    <div
-      class="rail-brand mb-4 flex h-11 shrink-0 items-center gap-3 px-[13px] font-semibold"
-      aria-hidden={!expanded}
-    >
-      <b
-        class="mark grid place-items-center rounded bg-ink text-paper ring-4 ring-ink"
-      >
-        <Layers />
-      </b>{@render railLabel("OrderRescue")}
-    </div>
     {@render mainLinks(false)}
-    <div class="rail-bottom mt-auto grid gap-1 border-t border-line pt-2">
+    {#if expanded && sess}{@render recentChats(false)}{/if}
+    <div
+      class="rail-bottom mt-auto grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 border-t border-line pt-2"
+    >
       {@render storeLinks(false)}
       {#if sess}<Button
           class="account-trigger"
@@ -657,10 +715,10 @@
   <div class="desk flex min-w-0 flex-1 flex-col">
     {#if screen !== "login" && screen !== "loading" && sess}
       <header
-        class="flex h-12 shrink-0 items-center justify-between border-b border-line bg-paper px-3 md:hidden"
+        class="flex h-12 shrink-0 items-center justify-between border-b border-line bg-paper gap-2 px-3"
       >
         <Button
-          class={ui.icon}
+          class={ui.icon + " md:hidden!"}
           aria-label="Открыть меню"
           aria-haspopup="dialog"
           aria-expanded={panel === "menu"}
@@ -668,9 +726,29 @@
         >
           <Menu />
         </Button>
-        <span class="truncate px-3 text-sm font-medium">{storeName}</span>
+        {#key sess.active_tenant + ":" + sess.session_epoch}
+          <WorkspaceSearch
+            bind:this={workspaceSearch}
+            {history}
+            {quick}
+            {commands}
+            {commandName}
+            role={sess.role}
+            onpick={(item) =>
+              guard(async () => {
+                if (item.tab) return openSettings(item.tab);
+                reset();
+                if (item.group === "Команда")
+                  return ask(item.label, item.command);
+                screen = "chat";
+                push({ type: "user", text: item.label });
+                if (item.group === "Заказ") await openCase(item.id);
+                else await openRun(item.id);
+              })}
+          />
+        {/key}
         <Button
-          class={ui.icon}
+          class={ui.icon + " md:hidden!"}
           aria-label="Аккаунт"
           aria-haspopup="dialog"
           onclick={() => (panel = "account")}
@@ -679,11 +757,19 @@
         </Button>
       </header>
     {/if}
-    <div class="scroll-area min-h-0 flex-1 overflow-y-auto">
+    <div
+      class="scroll-area min-h-0 flex-1 overflow-y-auto"
+      bind:this={scrollArea}
+      onscroll={trackScroll}
+    >
       <main
         class={cx(
           "mx-auto w-full px-4 pb-8 sm:px-6",
-          screen === "settings" ? "max-w-5xl pt-8" : "max-w-3xl",
+          screen === "settings" && settingsTab === "scenario"
+            ? "scenario-page max-w-none !p-2"
+            : screen === "settings"
+              ? "max-w-5xl pt-8"
+              : "max-w-3xl",
           screen === "home" || screen === "login"
             ? "pt-6 md:pt-[clamp(48px,8vh,96px)]"
             : "pt-6",
@@ -742,7 +828,10 @@
               </a>{/if}
           </section>
         {:else if screen === "settings" && sess?.role === "owner"}
-          <div in:fly={enter()}>
+          <div
+            class:scenario-settings={settingsTab === "scenario"}
+            in:fly={enter()}
+          >
             {#if thread.length}<Button
                 class={ui.link}
                 onclick={() => (screen = "chat")}
@@ -796,44 +885,6 @@
               </Button>
             </div>
           </section>
-          <section class="mt-7 grid" in:fade={{ duration: ms(160) }}>
-            <div class="flex min-h-10 items-center justify-between gap-3">
-              <h2 class="text-lg font-semibold tracking-tight">Недавние</h2>
-              <Button class={ui.link} onclick={() => (panel = "history")}>
-                Вся история<ChevronRight />
-              </Button>
-            </div>
-            {#each history.slice(0, 5) as chat (chat.id)}
-              <div animate:flip={{ duration: ms(200) }}>
-                <Button
-                  class="group flex min-h-14 w-full items-center gap-3 border-b border-line py-3 text-left hover:text-accent [&_svg]:size-4 [&_svg]:shrink-0 [&_small]:ml-auto [&_small]:text-xs [&_small]:tabular-nums [&_small]:text-mute"
-                  onclick={() =>
-                    guard(async () => {
-                      reset();
-                      screen = "chat";
-                      push({ type: "user", text: chat.name });
-                      await openRun(chat.id);
-                    })}
-                >
-                  <span
-                    class="grid size-8 shrink-0 place-items-center rounded-lg bg-soft text-mute"
-                  >
-                    <MessageSquare />
-                  </span><span class="min-w-0 text-[15px] font-medium">
-                    {chat.name}
-                  </span><small>
-                    {chat.time}
-                  </small>
-                </Button>
-              </div>
-            {:else}
-              <p
-                class="empty flex items-center gap-2 py-4 text-mute [&_svg]:size-4"
-              >
-                <MessageSquare /> Здесь появятся ваши разборы заказов
-              </p>
-            {/each}
-          </section>
           <section class="mt-7 grid gap-2" aria-label="Быстрые запросы">
             <h2 class="text-sm font-medium text-mute">Быстрые запросы</h2>
             <div class="flex flex-wrap gap-2">
@@ -862,7 +913,7 @@
               {error}
             </p>{/if}
         {:else if screen === "chat"}
-          <div class="thread grid min-w-0 gap-6">
+          <div use:followThread class="thread grid min-w-0 gap-6">
             {#each thread as e (e.key)}
               <div
                 class="entry grid min-w-0 scroll-mt-6 gap-4"
@@ -877,6 +928,12 @@
                     {e.text}
                   </p>
                 {:else if e.type === "run"}
+                  {#if e.run?.workflow}<p class="text-sm font-medium">
+                      Сценарий · {e.run.workflow.name}
+                      <small class="text-mute">
+                        v{e.run.workflow.revision}
+                      </small>
+                    </p>{/if}
                   <AgentActivity
                     events={e.run?.events || []}
                     pending={e.busy && !e.run}
@@ -1011,6 +1068,16 @@
         {/if}
       </main>
     </div>
+    {#if screen === "chat" && !following}<div
+        class="relative z-10 flex justify-center"
+      >
+        <Button
+          class={ui.btn + " absolute bottom-2 shadow-sm"}
+          onclick={scrollToLatest}
+        >
+          К последнему сообщению
+        </Button>
+      </div>{/if}
     {#if screen === "home" || screen === "chat"}
       <form
         class="composer mx-auto mb-[max(12px,env(safe-area-inset-bottom))] flex w-[calc(100%-2rem)] max-w-[720px] items-end gap-3 rounded-2xl border border-line bg-card p-3 shadow-sm focus-within:ring-4 focus-within:ring-accent-soft sm:mb-5"
@@ -1066,12 +1133,10 @@
     bind:this={dialog}
     class={cx(
       "fixed m-0 overflow-y-auto bg-card text-ink shadow-lg",
-      panel === "history"
-        ? "inset-y-0 right-0 left-auto h-dvh max-h-dvh w-full max-w-md border-l border-line"
-        : cx(
-            "inset-auto bottom-0 left-0 max-h-[85dvh] w-full max-w-full rounded-t-2xl border border-line md:bottom-3 md:w-80 md:rounded-2xl",
-            expanded ? "md:left-[232px]" : "md:left-[72px]",
-          ),
+      cx(
+        "inset-auto bottom-0 left-0 max-h-[85dvh] w-full max-w-full rounded-t-2xl border border-line md:bottom-3 md:w-80 md:rounded-2xl",
+        expanded ? "md:left-[232px]" : "md:left-[72px]",
+      ),
     )}
     aria-labelledby="panel-heading"
     onclick={(event) => {
@@ -1101,7 +1166,6 @@
           <h2 id="panel-heading">
             {{
               menu: "Меню",
-              history: "Диалоги",
               stores: "Сменить магазин",
               demo: "Условия демо",
               account: "Аккаунт",
@@ -1114,41 +1178,9 @@
         {#if panel === "menu"}
           <nav class="grid" aria-label="Навигация кабинета">
             {@render mainLinks(true)}
+            {@render recentChats(true)}
             {@render storeLinks(true)}
           </nav>
-        {:else if panel === "history"}
-          <label
-            class="search flex items-center gap-2 rounded-lg border border-line px-3 py-2 [&_svg]:size-4 [&_input]:min-w-0 [&_input]:flex-1"
-          >
-            <Search aria-hidden="true" /><span class="sr-only">Поиск</span>
-            <input bind:value={filter} placeholder="Найти диалог" />
-          </label>
-          <div class="history-list grid divide-y divide-line">
-            {#each history.filter((c) => c.name
-                .toLowerCase()
-                .includes(filter.toLowerCase())) as c (c.id)}
-              <div
-                animate:flip={{ duration: ms(160) }}
-                transition:slide={{ duration: ms(140) }}
-              >
-                <Button
-                  class="row flex min-h-12 w-full items-center gap-3 border-b border-line py-3 text-left hover:text-accent [&_svg]:size-4 [&_svg]:shrink-0 [&_small]:ml-auto [&_small]:text-xs [&_small]:text-mute"
-                  onclick={() =>
-                    guard(async () => {
-                      await closePanel();
-                      reset();
-                      screen = "chat";
-                      push({ type: "user", text: c.name });
-                      await openRun(c.id);
-                    })}
-                >
-                  <MessageSquare /><strong>{c.name}</strong><small>
-                    {c.time}
-                  </small>
-                </Button>
-              </div>
-            {:else}<p class="hint text-sm text-mute">Диалогов нет</p>{/each}
-          </div>
         {:else if panel === "stores" && sess}
           <div class="store-options grid gap-1">
             {#each sess.memberships as m}

@@ -1,6 +1,6 @@
 <script>
   import { Button } from "@ui-sdk/svelte/button";
-  import { SvelteFlow, Background, Controls } from "@xyflow/svelte";
+  import { SvelteFlow, Background, Controls, MiniMap } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onMount, untrack } from "svelte";
   import { fly } from "svelte/transition";
@@ -13,13 +13,34 @@
   let canvas = $state();
   import FlowNode from "./FlowNode.svelte";
   import { kinds, labels, refs, ports, portLabel } from "./flow-labels";
-  const url = "/v1/response-flows/order_triage",
-    nodeTypes = {
-      start: FlowNode,
-      read: FlowNode,
-      condition: FlowNode,
-      response: FlowNode,
-    };
+  import { dataSources } from "./agent-workflows";
+  let { workflow, warehouseSettings } = $props();
+  const agent = $derived(workflow !== "order_triage");
+  const url = $derived(
+    "/v1/response-flows/" + (agent ? "agent-" + workflow : workflow),
+  );
+  let models = $state([]),
+    inputName = $state(""),
+    inspector = $state(false),
+    testText = $state("");
+  const choices = $derived(
+    agent
+      ? {
+          start: ["start"],
+          read: Object.keys(dataSources),
+          ai: ["generate"],
+          condition: ["has_cases"],
+          response: ["workflow_reply"],
+        }
+      : refs,
+  );
+  const nodeTypes = {
+    ai: FlowNode,
+    start: FlowNode,
+    read: FlowNode,
+    condition: FlowNode,
+    response: FlowNode,
+  };
   let nodes = $state([]),
     edges = $state([]),
     entry = $state("start"),
@@ -35,10 +56,33 @@
     busy = $state(false),
     ready = $state(false);
   let node = $derived(nodes.find((n) => n.id === selected));
+  let displayEdges = $derived.by(() => {
+    if (!agent || !inspector || !node) return edges;
+    const mappings = Object.entries(node.data.inputs || {}).filter(
+      ([, p]) => p && nodes.some((n) => n.id === p.split(".")[0]),
+    );
+    return [
+      ...edges,
+      ...mappings.map(([key, p]) => ({
+        id: "mapping:" + node.id + ":" + key,
+        source: p.split(".")[0],
+        target: node.id,
+        sourceHandle: "data-out",
+        targetHandle: "data-in",
+        label: key,
+        style: "stroke:var(--accent);stroke-dasharray:4 4",
+        selectable: false,
+        deletable: false,
+      })),
+    ];
+  });
   let definition = $derived({
-    version: 1,
+    version: agent ? 2 : 1,
     entry,
-    nodes: nodes.map((n) => ({ id: n.id, ...n.data })),
+    nodes: nodes.map(({ id, data: { agent: _, ...data } }) => ({
+      id,
+      ...data,
+    })),
     edges: edges.map((e) => ({
       from: e.source,
       port: e.sourceHandle,
@@ -48,13 +92,13 @@
   let layout = $derived(
     nodes.map((n) => ({ node_id: n.id, x: n.position.x, y: n.position.y })),
   );
-  let signature = $derived(JSON.stringify([definition, sample]));
+  let signature = $derived(JSON.stringify([definition, sample, testText]));
   const edge = (from, port, to) => ({
     id: from + ":" + port,
     source: from,
     sourceHandle: port,
     target: to,
-    label: portLabel[port],
+    label: port === "next" ? undefined : portLabel[port],
   });
   async function load() {
     busy = true;
@@ -64,12 +108,18 @@
         graph = version?.definition || defaultTriage;
       entry = graph.entry;
       selected = entry;
+      inspector = !agent;
       nodes = graph.nodes.map((n, i) => {
         const pos = version?.layout?.find((p) => p.node_id === n.id);
         return {
           id: n.id,
           type: n.kind,
-          data: { kind: n.kind, ref: n.ref },
+          data: {
+            ...Object.fromEntries(
+              Object.entries(n).filter(([key]) => key !== "id"),
+            ),
+            agent,
+          },
           position: pos
             ? { x: pos.x, y: pos.y }
             : { x: Math.min(i, 3) * 175, y: i === 4 ? 100 : 0 },
@@ -77,6 +127,7 @@
         };
       });
       edges = graph.edges.map((e) => edge(e.from, e.port, e.to));
+      models = result.models || [];
       samples = result.test_snapshots || [];
       sample = samples[0]?.snapshot_ref || "";
       draft = result.draft?.revision || 0;
@@ -120,20 +171,52 @@
     );
     if (to) edges = [...edges, edge(from, port, to)];
   }
-  function add(kind) {
-    const id = crypto.randomUUID().slice(0, 8);
+  let palette = $state();
+  function add(kind, ref = choices[kind][0]) {
+    if (palette) palette.open = false;
+    const id = "n" + crypto.randomUUID().slice(0, 8);
+    const parent = node;
     nodes = [
       ...nodes,
       {
         id,
         type: kind,
-        data: { kind, ref: refs[kind][0] },
+        data: {
+          kind,
+          ref,
+          agent,
+          ...(kind === "ai"
+            ? {
+                name: "Новый ИИ-узел",
+                model: models[0],
+                prompt: "{{input}}",
+                inputs: { input: "" },
+              }
+            : {}),
+          ...(agent && kind === "response" ? { inputs: { answer: "" } } : {}),
+          ...(agent && kind === "condition" ? { inputs: { records: "" } } : {}),
+        },
         position: {
-          x: 160 * (nodes.length % 4),
-          y: 100 * Math.floor(nodes.length / 4),
+          x: agent ? (parent?.position.x || 0) + 220 : 160 * (nodes.length % 4),
+          y: agent
+            ? (parent?.position.y || 0) + 130
+            : 100 * Math.floor(nodes.length / 4),
         },
       },
     ];
+    if (
+      agent &&
+      parent &&
+      kind !== "response" &&
+      ports(parent.data.kind).includes("next")
+    ) {
+      const next = edges.find(
+        (e) => e.source === parent.id && e.sourceHandle === "next",
+      )?.target;
+      connect(parent.id, "next", id);
+      if (next && kind !== "condition") connect(id, "next", next);
+    }
+    inspector = true;
     selected = id;
   }
   function remove() {
@@ -178,6 +261,7 @@
       const evaluated = await request(url + "/preview", {
         draft_revision: draft,
         snapshot_ref: sample,
+        ...(agent ? { request_text: testText } : {}),
       });
       if (signature === checked) {
         preview = evaluated;
@@ -194,12 +278,59 @@
       busy = false;
     }
   }
+  function inputOptions(id) {
+    const parents = new Set();
+    const todo = [id];
+    while (todo.length) {
+      const current = todo.pop();
+      for (const e of edges.filter((e) => e.target === current)) {
+        if (!parents.has(e.source)) {
+          parents.add(e.source);
+          todo.push(e.source);
+        }
+      }
+    }
+    return nodes
+      .filter((n) => parents.has(n.id))
+      .flatMap((n) => {
+        const fields =
+          n.type === "ai"
+            ? ["text", "data"]
+            : n.type === "start" || n.data.ref === "request"
+              ? ["text"]
+              : n.type === "read"
+                ? ["summary", "items"]
+                : [];
+        return fields.map((field) => ({
+          value: n.id + "." + field,
+          label: (n.data.name || labels[n.data.ref]) + " · " + field,
+        }));
+      });
+  }
+  function setInput(key, path) {
+    node.data.inputs = { ...node.data.inputs, [key]: path };
+  }
+  function addInput() {
+    const key = inputName.trim();
+    if (
+      !/^[a-zA-Z_]\w*$/.test(key) ||
+      Object.hasOwn(node.data.inputs || {}, key)
+    ) {
+      message = "Введите уникальное имя входа латиницей.";
+      return;
+    }
+    setInput(key, inputOptions(node.id)[0]?.value || "");
+    inputName = "";
+  }
   // The tested path lights up on the canvas, node by node.
   let path = $derived(preview && verified === signature ? preview.path : []);
   $effect(() => {
     const p = path;
     untrack(() => {
-      nodes = nodes.map((n) => ({ ...n, class: p.includes(n.id) ? "in-path" : "" }));
+      nodes = nodes.map((n) => ({
+        ...n,
+        class: p.includes(n.id) ? "in-path" : "",
+      }));
       edges = edges.map((e) => {
         const at = p.indexOf(e.source);
         const on = at >= 0 && p[at + 1] === e.target;
@@ -214,129 +345,317 @@
 </script>
 
 {#if ready}
-  <div class="grid gap-4">
-    <div class="flex flex-wrap items-center gap-2 text-[13px]">
-      <span class="rounded-full bg-soft px-2.5 py-0.5">Черновик {draft}</span>
-      <span class={cx("rounded-full px-2.5 py-0.5", published ? "bg-ok-soft text-ok" : "bg-soft text-mute")}>
-        {published ? "Опубликована версия " + published : "Публикаций пока нет"}
-      </span>
+  <div class="workflow-editor">
+    <div class="workflow-toolbar">
+      <div class="flex flex-wrap items-center gap-2 text-[13px]">
+        <details bind:this={palette} class="group relative">
+          <summary class={ui.btn + " list-none cursor-pointer"}>
+            <Plus />Добавить узел
+          </summary>
+          <div
+            class="absolute top-full z-20 mt-1 grid min-w-52 gap-1 rounded-xl border border-line bg-card p-2 shadow-lg"
+          >
+            {#each agent ? ["read", "ai", "condition", "response"] : ["read", "condition", "response"] as kind}
+              <Button
+                class={ui.btn + " justify-start"}
+                onclick={() => add(kind)}
+              >
+                Добавить · {kinds[kind]}
+              </Button>
+            {/each}
+            <Button
+              class={ui.btn + " justify-start"}
+              onclick={() =>
+                add(
+                  "read",
+                  agent ? "warehouse_external" : "warehouse_available",
+                )}
+            >
+              Подключить внешний склад
+            </Button>
+          </div>
+        </details>
+        <Button class={ui.btn} onclick={() => (inspector = !inspector)}>
+          {inspector ? "Скрыть свойства" : "Показать свойства"}
+        </Button>
+        <span class="rounded-full bg-soft px-2.5 py-0.5">Черновик {draft}</span>
+        <span
+          class={cx(
+            "rounded-full px-2.5 py-0.5",
+            published ? "bg-ok-soft text-ok" : "bg-soft text-mute",
+          )}
+        >
+          {published
+            ? "Опубликована версия " + published
+            : "Публикаций пока нет"}
+        </span>
+      </div>
+      <div
+        class="flex flex-wrap items-end gap-2 [&_label]:min-w-32 [&_label]:max-w-56"
+      >
+        <label class={ui.label}>
+          Тестовый заказ<select class={ui.input} bind:value={sample}>
+            {#each samples as s}<option value={s.snapshot_ref}>
+                {s.order_ref}
+              </option>{/each}
+          </select>
+        </label>
+        {#if agent}<label class={ui.label}>
+            Тестовый запрос<input
+              class={ui.input}
+              bind:value={testText}
+              placeholder="Проверить заказ"
+            />
+          </label>{/if}
+        <div class={ui.actions}>
+          <Button class={ui.btn} disabled={busy} onclick={() => act("save")}>
+            <Save />Сохранить черновик графа
+          </Button>
+          <Button
+            class={ui.btn}
+            disabled={busy || !sample}
+            onclick={() => act("preview")}
+          >
+            <CirclePlay />Проверить черновик
+          </Button>
+          <Button
+            class={ui.primary}
+            disabled={busy || !preview || verified !== signature}
+            onclick={() => act("publish")}
+          >
+            <Upload />Опубликовать
+          </Button>
+        </div>
+      </div>
     </div>
-    <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-      <div class="canvas h-[420px] min-w-0 overflow-hidden rounded-2xl border border-line bg-paper max-sm:h-[300px]" bind:this={canvas}>
+    <div
+      class={cx(
+        "workflow-body relative grid min-h-0 min-w-0 gap-2",
+        inspector && "lg:grid-cols-[minmax(0,1fr)_280px]",
+      )}
+    >
+      <div
+        class="canvas h-full min-w-0 overflow-hidden rounded-2xl border border-line bg-paper"
+        bind:this={canvas}
+      >
         <SvelteFlow
           bind:nodes
-          bind:edges
+          bind:edges={displayEdges}
+          ondelete={({ edges: removed }) => {
+            const ids = new Set(removed.map((e) => e.id));
+            edges = edges.filter((e) => !ids.has(e.id));
+            if (!nodes.some((n) => n.id === selected)) selected = entry;
+          }}
           {nodeTypes}
           fitView
           minZoom={0.2}
-          onnodeclick={({ node }) => (selected = node.id)}
-          isValidConnection={(c) => valid(c.source, c.sourceHandle || "next", c.target)}
+          onnodeclick={({ node }) => {
+            selected = node.id;
+            inspector = true;
+          }}
+          isValidConnection={(c) =>
+            valid(c.source, c.sourceHandle || "next", c.target)}
           onbeforeconnect={(c) => {
             if (c.source !== c.target && c.target !== entry)
               connect(c.source, c.sourceHandle || "next", c.target);
             return false;
           }}
         >
-          <Background /><Controls />{#if canvas}<FitGraph container={canvas} />{/if}
+          <Background /><Controls /><MiniMap
+            pannable
+            zoomable
+            class="max-sm:hidden"
+          />{#if canvas}<FitGraph container={canvas} />{/if}
         </SvelteFlow>
       </div>
 
-      <aside class="grid content-start gap-4 rounded-2xl border border-line bg-card p-4">
-        <label class={ui.label}>
-          Редактируемый узел<select class={ui.input} bind:value={selected}>
-            {#each nodes as n}<option value={n.id}>{labels[n.data.ref]} · {n.id}</option>{/each}
-          </select>
-        </label>
-        {#if node}
-          {#key node.id}
-            <div class="grid gap-4" in:fly={{ y: 4, duration: ms(140) }}>
-              <label class={ui.label}>
-                {kinds[node.data.kind]}<select
-                  class={ui.input}
-                  bind:value={node.data.ref}
-                  disabled={node.data.kind === "start"}
-                >
-                  {#each refs[node.data.kind] as ref}<option value={ref}>{labels[ref]}</option>{/each}
-                </select>
-              </label>
-              {#each ports(node.data.kind) as port}
+      {#if inspector}<aside
+          class="workflow-inspector grid min-h-0 overflow-auto content-start gap-4 rounded-2xl border border-line bg-card p-4"
+        >
+          <label class={ui.label}>
+            Редактируемый узел<select class={ui.input} bind:value={selected}>
+              {#each nodes as n}<option value={n.id}>
+                  {n.data.name || labels[n.data.ref]} · {n.id}
+                </option>{/each}
+            </select>
+          </label>
+          {#if node}
+            {#key node.id}
+              <div class="grid gap-4" in:fly={{ y: 4, duration: ms(140) }}>
                 <label class={ui.label}>
-                  Переход · {portLabel[port]}<select
+                  {kinds[node.data.kind]}<select
                     class={ui.input}
-                    value={edges.find((e) => e.source === selected && e.sourceHandle === port)?.target || ""}
-                    onchange={(e) => connect(selected, port, e.currentTarget.value)}
+                    bind:value={node.data.ref}
+                    disabled={node.data.kind === "start"}
                   >
-                    <option value="">Выберите узел</option>
-                    {#each nodes.filter((n) => valid(selected, port, n.id)) as n}<option value={n.id}>
-                        {labels[n.data.ref]} · {n.id}
+                    {#each choices[node.data.kind] as ref}<option value={ref}>
+                        {labels[ref]}
                       </option>{/each}
                   </select>
                 </label>
-              {/each}
-              {#if selected !== entry}<Button class={ui.btn + " justify-self-start text-danger"} onclick={remove}>
-                  <Trash2 />Удалить узел
-                </Button>{/if}
-            </div>
-          {/key}
-        {/if}
-        <details class="group border-t border-line pt-3">
-          <summary class="flex cursor-pointer list-none items-center gap-2 text-sm font-medium hover:text-accent [&_svg]:size-4">
-            <Plus />Добавить узел
-          </summary>
-          <div class="mt-3 grid gap-2">
-            {#each ["read", "condition", "response"] as kind}<Button class={ui.btn + " justify-start"} onclick={() => add(kind)}>
-                Добавить · {kinds[kind]}
-              </Button>{/each}
-          </div>
-        </details>
-      </aside>
+                {#if ["warehouse_external", "warehouse_available"].includes(node.data.ref) && node.data.kind === "read"}
+                  {@render warehouseSettings()}
+                {/if}
+                {#if node.data.kind === "ai"}
+                  <label class={ui.label}>
+                    Название узла<input
+                      class={ui.input}
+                      bind:value={node.data.name}
+                    />
+                  </label>
+                  <label class={ui.label}>
+                    Модель узла<select
+                      class={ui.input}
+                      bind:value={node.data.model}
+                    >
+                      {#each models as m}<option value={m}>{m}</option>{/each}
+                    </select>
+                  </label>
+                  <label class={ui.label}>
+                    Промпт<textarea
+                      class={ui.input + " py-2"}
+                      rows="4"
+                      bind:value={node.data.prompt}></textarea>
+                  </label>
+                  <small class={ui.help}>
+                    Подставьте вход по имени, например <code>
+                      {"{{input}}"}
+                    </code>.
+                  </small>
+                {/if}
+                {#if agent && ["ai", "condition", "response"].includes(node.data.kind)}
+                  <fieldset class="grid gap-2">
+                    <legend class="mb-2 font-medium">Входные данные</legend>
+                    {#each Object.entries(node.data.inputs || {}) as [key, value]}
+                      <label class={ui.label}>
+                        {key}<select
+                          aria-label={"Вход " + key}
+                          class={ui.input}
+                          {value}
+                          onchange={(e) => setInput(key, e.currentTarget.value)}
+                        >
+                          <option value="">Выберите выход узла</option>
+                          {#each inputOptions(node.id) as opt}<option
+                              value={opt.value}
+                            >
+                              {opt.label}
+                            </option>{/each}
+                        </select>
+                      </label>
+                      {#if node.data.kind === "ai"}<Button
+                          class={ui.link}
+                          onclick={() => {
+                            const inputs = { ...node.data.inputs };
+                            delete inputs[key];
+                            node.data.inputs = inputs;
+                          }}
+                        >
+                          Удалить вход {key}
+                        </Button>{/if}
+                    {/each}
+                    {#if node.data.kind === "ai"}
+                      <label class={ui.label}>
+                        Имя нового входа<input
+                          class={ui.input}
+                          bind:value={inputName}
+                          placeholder="order"
+                        />
+                      </label>
+                      <Button
+                        class={ui.btn}
+                        disabled={!inputName.trim()}
+                        onclick={addInput}
+                      >
+                        Добавить вход
+                      </Button>
+                    {/if}
+                  </fieldset>
+                {/if}
+                {#if preview?.trace}
+                  {@const step = preview.trace.find((s) => s.id === node.id)}
+                  {#if step}<details open class="grid min-w-0">
+                      <summary>Данные тестового запуска</summary>
+                      <pre
+                        class="max-h-60 overflow-auto whitespace-pre-wrap break-all bg-soft p-2 text-xs">{JSON.stringify(
+                          { input: step.inputs, output: step.output },
+                          null,
+                          2,
+                        )}</pre>
+                    </details>{/if}
+                {/if}
+                {#each ports(node.data.kind) as port}
+                  <label class={ui.label}>
+                    Переход · {portLabel[port]}<select
+                      class={ui.input}
+                      value={edges.find(
+                        (e) => e.source === selected && e.sourceHandle === port,
+                      )?.target || ""}
+                      onchange={(e) =>
+                        connect(selected, port, e.currentTarget.value)}
+                    >
+                      <option value="">Выберите узел</option>
+                      {#each nodes.filter( (n) => valid(selected, port, n.id) ) as n}<option
+                          value={n.id}
+                        >
+                          {n.data.name || labels[n.data.ref]} · {n.id}
+                        </option>{/each}
+                    </select>
+                  </label>
+                {/each}
+                {#if selected !== entry}<Button
+                    class={ui.btn + " justify-self-start text-danger"}
+                    onclick={remove}
+                  >
+                    <Trash2 />Удалить узел
+                  </Button>{/if}
+              </div>
+            {/key}
+          {/if}
+        </aside>{/if}
     </div>
 
-    <div class="grid gap-4 rounded-2xl border border-line bg-card p-4 sm:grid-cols-[200px_minmax(0,1fr)] sm:items-end">
-      <label class={ui.label}>
-        Тестовый заказ<select class={ui.input} bind:value={sample}>
-          {#each samples as s}<option value={s.snapshot_ref}>{s.order_ref}</option>{/each}
-        </select>
-      </label>
-      <div class={ui.actions}>
-        <Button class={ui.btn} disabled={busy} onclick={() => act("save")}>
-          <Save />Сохранить черновик графа
-        </Button>
-        <Button class={ui.btn} disabled={busy || !sample} onclick={() => act("preview")}>
-          <CirclePlay />Проверить черновик
-        </Button>
-        <Button
-          class={ui.primary}
-          disabled={busy || !preview || verified !== signature}
-          onclick={() => act("publish")}
+    <div class="workflow-feedback">
+      {#if preview && verified === signature}
+        <section
+          class="preview grid gap-3 rounded-2xl border border-accent bg-accent-soft p-4"
+          in:fly={{ y: 6, duration: ms(180) }}
         >
-          <Upload />Опубликовать
-        </Button>
-      </div>
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <span class="text-[13px] text-mute">Результат проверки</span>
+            <strong class="text-base">
+              {labels[preview.outcome_code] || preview.outcome_code}
+            </strong>
+          </div>
+          {#if preview.answer}<p>{preview.answer}</p>{/if}
+          <ol class="flex flex-wrap items-center gap-2 text-[13px]">
+            {#each preview.path as id, i}
+              <li
+                class="flex items-center gap-2"
+                in:fly={{ x: -6, duration: ms(160), delay: ms(i * 90) }}
+              >
+                {#if i}<span class="text-mute">→</span>{/if}
+                <span class="rounded-full bg-card px-2.5 py-0.5">
+                  {labels[nodes.find((n) => n.id === id)?.data.ref] || id}
+                </span>
+              </li>
+            {/each}
+          </ol>
+        </section>
+      {/if}
+      {#if message}<p
+          class={ui.feedback}
+          role="status"
+          in:fly={{ y: 4, duration: ms(150) }}
+        >
+          {message}
+        </p>{/if}
+      {#if conflict}<Button
+          class={ui.btn + " justify-self-start"}
+          onclick={load}
+        >
+          Загрузить сохранённую версию
+        </Button>{/if}
     </div>
-
-    {#if preview && verified === signature}
-      <section class="preview grid gap-3 rounded-2xl border border-accent bg-accent-soft p-4" in:fly={{ y: 6, duration: ms(180) }}>
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <span class="text-[13px] text-mute">Результат проверки</span>
-          <strong class="text-base">{labels[preview.outcome_code] || preview.outcome_code}</strong>
-        </div>
-        <ol class="flex flex-wrap items-center gap-2 text-[13px]">
-          {#each preview.path as id, i}
-            <li class="flex items-center gap-2" in:fly={{ x: -6, duration: ms(160), delay: ms(i * 90) }}>
-              {#if i}<span class="text-mute">→</span>{/if}
-              <span class="rounded-full bg-card px-2.5 py-0.5">
-                {labels[nodes.find((n) => n.id === id)?.data.ref] || id}
-              </span>
-            </li>
-          {/each}
-        </ol>
-      </section>
-    {/if}
-    {#if message}<p class={ui.feedback} role="status" in:fly={{ y: 4, duration: ms(150) }}>{message}</p>{/if}
-    {#if conflict}<Button class={ui.btn + " justify-self-start"} onclick={load}>
-        Загрузить сохранённую версию
-      </Button>{/if}
   </div>
 {:else if message}
   <p class={ui.feedback} role="status">{message}</p>

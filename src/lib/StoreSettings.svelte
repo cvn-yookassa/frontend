@@ -22,11 +22,18 @@
   import { request, demo } from "./api";
   import { roles, dateTime } from "./labels";
   import { ms } from "./motion.svelte.js";
+  import { workflows } from "./agent-workflows";
+  let workflow = $state(demo ? "operations" : "order_triage");
   import Graph from "./Graph.svelte";
   import { onMount } from "svelte";
 
-  let { tenant, storeName, oninspect, tab = $bindable("rules"), auditOrder = "" } =
-    $props();
+  let {
+    tenant,
+    storeName,
+    oninspect,
+    tab = $bindable("rules"),
+    auditOrder = "",
+  } = $props();
 
   let orderFilter = $derived(auditOrder);
   let msg = $state({}),
@@ -50,7 +57,7 @@
   const wide = new MediaQuery("(min-width: 1024px)", true);
   const tabs = [
     { value: "rules", label: "Правила", icon: SlidersHorizontal },
-    { value: "connections", label: "Подключения", icon: Plug },
+    { value: "connections", label: "ИИ-провайдеры", icon: Plug },
     { value: "scenario", label: "Сценарий", icon: Workflow },
     { value: "audit", label: "Журнал", icon: ScrollText },
   ];
@@ -203,7 +210,10 @@
           binding = (
             await request(
               "/v1/ai/active-provider",
-              { provider_id: provider.provider_id, revision: provider.revision },
+              {
+                provider_id: provider.provider_id,
+                revision: provider.revision,
+              },
               { method: "PUT", headers: ver(binding) },
             )
           ).binding_version;
@@ -254,7 +264,10 @@
         async () => {
           skill = await request(
             "/v1/skills/warehouse/enable",
-            { draft_revision: skill.draft_revision, check_ref: ticket.check_ref },
+            {
+              draft_revision: skill.draft_revision,
+              check_ref: ticket.check_ref,
+            },
             { headers: ver(skill.capability_version) },
           );
         },
@@ -317,7 +330,11 @@
 </script>
 
 {#snippet feedback(key)}
-  {#if msg[key]}<p class={ui.feedback} role="status" in:fly={{ y: 4, duration: ms(150) }}>
+  {#if msg[key]}<p
+      class={ui.feedback}
+      role="status"
+      in:fly={{ y: 4, duration: ms(150) }}
+    >
       {msg[key]}
     </p>{/if}
 {/snippet}
@@ -339,7 +356,9 @@
           {#if s.state === "run"}<LoaderCircle class="animate-spin" />
           {:else if s.state === "done"}<Check />
           {:else if s.state === "fail"}<CircleAlert />
-          {:else}<i class="size-3.5 shrink-0 rounded-full border-[1.5px] border-line"></i>{/if}
+          {:else}<i
+              class="size-3.5 shrink-0 rounded-full border-[1.5px] border-line"
+            ></i>{/if}
           {s.label}
         </li>
       {/each}
@@ -356,7 +375,9 @@
 
 {#snippet cardHead(Icon, title, sub, status, tone)}
   <header class="flex items-center gap-3">
-    <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-soft text-mute [&_svg]:size-[18px]">
+    <span
+      class="grid size-9 shrink-0 place-items-center rounded-lg bg-soft text-mute [&_svg]:size-[18px]"
+    >
       <Icon />
     </span>
     <div class="grid min-w-0 flex-1">
@@ -367,22 +388,72 @@
   </header>
 {/snippet}
 
-<section class="grid gap-6" aria-labelledby="settings-title">
-  <header class="grid gap-1">
+{#snippet warehouseSettings()}
+  <article class={ui.card}>
+    {@render cardHead(
+      Package,
+      "Внешний склад",
+      "warehouse-availability@1.0.0",
+      skill?.active_revision ? "Подключён" : "Отключён",
+      skill?.active_revision ? "ok" : "",
+    )}
+    <label class={ui.label}>
+      Имя переменной с ключом склада<input
+        class={ui.input + " font-mono"}
+        bind:value={bindingName}
+      />
+      <small class={ui.help}>
+        Сам ключ хранится на сервере, здесь только ссылка на него.
+      </small>
+    </label>
+    {@render stepList("stock")}
+    <div class={ui.actions}>
+      {#if skill?.active_revision}
+        <Button class={ui.btn} onclick={disconnectStock}>
+          Отключить склад
+        </Button>
+      {:else}
+        <Button
+          class={ui.primary}
+          disabled={!/^[A-Z_][A-Z0-9_]*$/.test(bindingName)}
+          onclick={connectStock}
+        >
+          Проверить и подключить склад
+        </Button>
+      {/if}
+    </div>
+    {@render feedback("stock")}
+  </article>
+{/snippet}
+<section
+  class:scenario-section={tab === "scenario"}
+  class="grid gap-6"
+  aria-labelledby="settings-title"
+>
+  <header class={tab === "scenario" ? "sr-only" : "grid gap-1"}>
     <small class={ui.eyebrow}>{storeName}</small>
-    <h1 id="settings-title" class="text-3xl font-semibold tracking-tight lg:text-4xl">
+    <h1
+      id="settings-title"
+      class="text-3xl font-semibold tracking-tight lg:text-4xl"
+    >
       Настройки магазина
     </h1>
   </header>
 
   <Tabs
     bind:value={tab}
-    orientation={wide.current ? "vertical" : "horizontal"}
-    class="grid gap-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10"
+    orientation={wide.current && tab !== "scenario" ? "vertical" : "horizontal"}
+    class={tab === "scenario"
+      ? "scenario-tabs grid min-w-0 gap-2"
+      : "grid gap-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10"}
   >
     <TabsList
       aria-label="Разделы настроек"
-      class="flex gap-1 overflow-x-auto border-b border-line lg:sticky lg:top-6 lg:flex-col lg:self-start lg:border-b-0"
+      class={cx(
+        "flex gap-1 overflow-x-auto border-b border-line",
+        tab !== "scenario" &&
+          "lg:sticky lg:top-6 lg:flex-col lg:self-start lg:border-b-0",
+      )}
     >
       {#each tabs as t}
         {@const Icon = t.icon}
@@ -396,11 +467,21 @@
     </TabsList>
 
     <TabsPanel value="rules" class="grid max-w-2xl content-start gap-6">
-      {@render section("Правила", "Применяются к следующим разборам. Уже подготовленные операции перепроверяются.")}
+      {@render section(
+        "Правила",
+        "Применяются к следующим разборам. Уже подготовленные операции перепроверяются.",
+      )}
       <article class={ui.card}>
         <label class={ui.label}>
-          Порог ожидания оплаты, мин<input class={ui.input} type="number" min="0" bind:value={minutes} />
-          <small class={ui.help}>Заказ без оплаты дольше этого срока попадёт в разбор.</small>
+          Порог ожидания оплаты, мин<input
+            class={ui.input}
+            type="number"
+            min="0"
+            bind:value={minutes}
+          />
+          <small class={ui.help}>
+            Заказ без оплаты дольше этого срока попадёт в разбор.
+          </small>
         </label>
         {#if tenant === "beta"}
           <p class="rounded-lg bg-soft px-4 py-3 text-[13px]">
@@ -415,25 +496,72 @@
               min="0"
               bind:value={limit}
             />
-            <small class={ui.help}>Возврат больше лимита подтверждает владелец.</small>
+            <small class={ui.help}>
+              Возврат больше лимита подтверждает владелец.
+            </small>
           </label>
         {/if}
         <div class={ui.actions}>
-          <Button class={ui.primary} disabled={!rulesValid || !loaded} onclick={saveRules}>
+          <Button
+            class={ui.primary}
+            disabled={!rulesValid || !loaded}
+            onclick={saveRules}
+          >
             Сохранить правила магазина
           </Button>
         </div>
         {@render feedback("rules")}
       </article>
+      <article class={ui.card}>
+        {@render cardHead(
+          History,
+          "История заказа для агента",
+          "Сколько последних событий агент учитывает при разборе",
+          "",
+          "",
+        )}
+        <div class="flex flex-wrap items-end gap-3">
+          <label class={ui.label + " w-40"}>
+            Событий, 1–50<input
+              class={ui.input}
+              type="number"
+              min="1"
+              max="50"
+              bind:value={depth}
+            />
+          </label>
+          <Button
+            class={ui.btn}
+            disabled={!(Number.isInteger(depth) && depth >= 1 && depth <= 50)}
+            onclick={saveDepth}
+          >
+            Сохранить глубину истории
+          </Button>
+        </div>
+        {@render feedback("depth")}
+      </article>
     </TabsPanel>
 
     <TabsPanel value="connections" class="grid max-w-2xl content-start gap-6">
-      {@render section("Подключения", "Модель отвечает агенту, склад даёт остатки, история задаёт глубину контекста.")}
+      {@render section(
+        "ИИ-провайдеры",
+        "Подключённую модель можно выбрать в настройках ИИ-узла.",
+      )}
       <article class={ui.card}>
-        {@render cardHead(Cpu, "ИИ-модель", "Активная · " + (activeModel || "не выбрана"), activeModel ? "Подключена" : "Не подключена", activeModel ? "ok" : "")}
+        {@render cardHead(
+          Cpu,
+          "ИИ-модель",
+          "Активная · " + (activeModel || "не выбрана"),
+          activeModel ? "Подключена" : "Не подключена",
+          activeModel ? "ok" : "",
+        )}
         <div class="grid gap-4 sm:grid-cols-2">
-          <label class={ui.label + " sm:col-span-2"}>Адрес сервиса<input class={ui.input} bind:value={endpoint} /></label>
-          <label class={ui.label}>Модель<input class={ui.input} bind:value={model} /></label>
+          <label class={ui.label + " sm:col-span-2"}>
+            Адрес сервиса<input class={ui.input} bind:value={endpoint} />
+          </label>
+          <label class={ui.label}>
+            Модель<input class={ui.input} bind:value={model} />
+          </label>
           <label class={ui.label}>
             Ключ<input
               class={ui.input}
@@ -456,58 +584,31 @@
         </div>
         {@render feedback("model")}
       </article>
-
-      <article class={ui.card}>
-        {@render cardHead(Package, "Внешний склад", "warehouse-availability@1.0.0", skill?.active_revision ? "Подключён" : "Отключён", skill?.active_revision ? "ok" : "")}
-        <label class={ui.label}>
-          Имя переменной с ключом склада<input class={ui.input + " font-mono"} bind:value={bindingName} />
-          <small class={ui.help}>Сам ключ хранится на сервере, здесь только ссылка на него.</small>
-        </label>
-        {@render stepList("stock")}
-        <div class={ui.actions}>
-          {#if skill?.active_revision}
-            <Button class={ui.btn} onclick={disconnectStock}>Отключить склад</Button>
-          {:else}
-            <Button
-              class={ui.primary}
-              disabled={!/^[A-Z_][A-Z0-9_]*$/.test(bindingName)}
-              onclick={connectStock}
-            >
-              Проверить и подключить склад
-            </Button>
-          {/if}
-        </div>
-        {@render feedback("stock")}
-      </article>
-
-      <article class={ui.card}>
-        {@render cardHead(History, "История заказа для агента", "Сколько последних событий агент учитывает при разборе", "", "")}
-        <div class="flex flex-wrap items-end gap-3">
-          <label class={ui.label + " w-40"}>
-            Событий, 1–50<input class={ui.input} type="number" min="1" max="50" bind:value={depth} />
-          </label>
-          <Button
-            class={ui.btn}
-            disabled={!(Number.isInteger(depth) && depth >= 1 && depth <= 50)}
-            onclick={saveDepth}
-          >
-            Сохранить глубину истории
-          </Button>
-        </div>
-        {@render feedback("depth")}
-      </article>
     </TabsPanel>
 
-    <TabsPanel value="scenario" class="grid min-w-0 content-start gap-6">
-      {@render section("Сценарий ответа", "Как агент разбирает заказ: чтения, условия и ответы. Проверьте черновик на заказе перед публикацией.")}
-      <Graph />
+    <TabsPanel value="scenario" class="scenario-panel grid min-w-0 gap-2">
+      {#if demo}
+        <label class="flex flex-wrap items-center gap-3 text-sm font-medium">
+          Рабочий процесс
+          <select class={ui.input + " max-w-xs"} bind:value={workflow}>
+            {#each workflows as w}<option value={w.id}>{w.name}</option>{/each}
+            <option value="order_triage">Правила ответа по заказу</option>
+          </select>
+        </label>
+      {/if}
+      {#key workflow}<Graph {workflow} {warehouseSettings} />{/key}
     </TabsPanel>
 
     <TabsPanel value="audit" class="grid max-w-2xl content-start gap-6">
-      {@render section("Журнал", "Кто и когда подтверждал операции. Из журнала операцию можно открыть, но не повторить.")}
+      {@render section(
+        "Журнал",
+        "Кто и когда подтверждал операции. Из журнала операцию можно открыть, но не повторить.",
+      )}
       <label class="relative block">
         <span class="sr-only">Найти заказ в журнале</span>
-        <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-mute" />
+        <Search
+          class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-mute"
+        />
         <input
           class={ui.input + " pl-9"}
           aria-label="Найти заказ в журнале"
@@ -523,16 +624,21 @@
             in:fly={{ y: 4, duration: ms(140) }}
           >
             <div class="grid">
-              <strong class="font-medium">{eventNames[ev.event_code] || ev.event_code}</strong>
+              <strong class="font-medium">
+                {eventNames[ev.event_code] || ev.event_code}
+              </strong>
               <small class="text-xs text-mute">
-                {dateTime(ev.occurred_at)} · {roles[ev.actor_role] || "Система"}{ev.case_id
+                {dateTime(ev.occurred_at)} · {roles[ev.actor_role] ||
+                  "Система"}{ev.case_id
                   ? " · " + ev.case_id.replace("case_", "").toUpperCase()
                   : ""}
               </small>
             </div>
             {#if ev.intent_id || ev.case_id}
               <Button class={ui.ghost} onclick={() => oninspect(ev)}>
-                {ev.intent_id ? "Открыть операцию" : "Открыть заказ"}<ChevronRight />
+                {ev.intent_id
+                  ? "Открыть операцию"
+                  : "Открыть заказ"}<ChevronRight />
               </Button>
             {/if}
           </li>

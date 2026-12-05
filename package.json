@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node scripts/build-acceptance.mjs && playwright test",
     "dev": "vite",
+    "demo": "node scripts/demo.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "types": "node scripts/api-types.mjs"

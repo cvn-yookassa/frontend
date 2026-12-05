@@ -1,3 +1,10 @@
+import {
+  library,
+  modelIds,
+  validateWorkflow,
+  runWorkflow,
+  routeRun,
+} from "./workflows.js";
 import { validate, evaluate } from "./flow.js";
 import { randomUUID as id } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -45,6 +52,7 @@ function session(s) {
     active_tenant: s.t,
     last_run_id: s.lastRuns?.[s.t],
     session_epoch: s.epoch,
+    session_ref: s.sessionRef,
     role: s.role,
     csrf_token: s.csrf,
     environment: "demo",
@@ -220,6 +228,53 @@ function dispatch(s, path, method, b, h, q) {
       run.run_state = "PARTIAL";
       run.source_coverage[2].status = "unavailable";
     }
+    if (typeof b.request_text === "string") {
+      const query = b.request_text;
+      const orderRef = query.match(/\b[ab]\d{2}\b/i)?.[0]?.toUpperCase();
+      const matching = orderRef
+        ? orders.filter((o) => o.order === orderRef)
+        : orders;
+      const flow = routeRun(d, {
+        text: query,
+        orders: b.period === "yesterday" ? [] : matching,
+        rows: run.cases.filter((c) => !orderRef || c.order_ref === orderRef),
+        partial: s.partial,
+        stockConnected: !!d.skill.active_revision,
+      });
+      run.workflow = { id: flow.id, name: flow.name, revision: flow.revision };
+      run.workflow_answer = flow.answer;
+      run.events = flow.trace
+        .filter((n) => n.kind === "ai" || n.kind === "read")
+        .flatMap((n, i) =>
+          [
+            "running",
+            (n.ref === "stock_get" && s.partial) ||
+            (n.ref === "warehouse_external" &&
+              (s.partial || !d.skill.active_revision))
+              ? "failed"
+              : "done",
+          ].map((status, j) => ({
+            seq: i * 2 + j + 1,
+            call_id: n.id,
+            stage_code: n.ref,
+            status,
+            step_label: n.label,
+            model: n.model,
+            server:
+              n.kind === "read" &&
+              [
+                "order_get",
+                "stock_get",
+                "orders_find_exceptions",
+                "warehouse_external",
+              ].includes(n.ref)
+                ? "OrderRescue · демо"
+                : undefined,
+            occurred_at: new Date(started + i * 175 + j * 135).toISOString(),
+          })),
+        );
+      run.last_seq = run.events.length;
+    }
     d.runs[run.run_id] = { run, at: Date.now() };
     (s.lastRuns ||= {})[s.t] = run.run_id;
     return { run_id: run.run_id, state: "QUEUED", poll_after_ms: 400 };
@@ -265,6 +320,7 @@ function dispatch(s, path, method, b, h, q) {
       `Проверено заказов: ${final.totals.checked_orders}. `,
       `Требуют внимания: ${final.totals.exception_orders}.`,
     ];
+    if (final.workflow_answer) parts.push(" " + final.workflow_answer);
     if (final.run_state === "PARTIAL") parts.push(" Данные склада недоступны.");
     const answer_text = parts
       .slice(0, Math.max(0, Math.floor(elapsed / 320)))
@@ -780,6 +836,72 @@ function dispatch(s, path, method, b, h, q) {
     d.skill.capability_version++;
     return d.skill;
   }
+  if (path.startsWith("/v1/response-flows/agent-")) {
+    const [, , , key, action] = path.split("/");
+    const catalog = library(d);
+    const record =
+      Object.hasOwn(catalog, key.slice(6)) && catalog[key.slice(6)];
+    if (!record) fault(404, "OBJECT_NOT_FOUND");
+    const samples = orders.map((o) => ({
+      snapshot_ref: "snap_" + o.order.toLowerCase(),
+      order_ref: o.order,
+    }));
+    if (!action && !write)
+      return {
+        draft: record.graph,
+        published: record.published,
+        test_snapshots: samples,
+        models: modelIds(d),
+      };
+    if (action === "draft" && method === "PUT") {
+      matchVersion(record.revision, true);
+      record.preview = null;
+      return (record.graph = {
+        revision: ++record.revision,
+        definition: b.definition,
+        layout: b.layout,
+      });
+    }
+    if (!record.graph || record.revision !== b.draft_revision)
+      fault(412, "VERSION_CHANGED");
+    validateWorkflow(record.graph.definition, modelIds(d));
+    if (
+      record.graph.definition.nodes.some(
+        (n) => n.ref === "warehouse_external",
+      ) &&
+      !d.skill.active_revision
+    )
+      fault(422, "Подключите внешний склад в свойствах узла.");
+    if (action === "preview" && method === "POST") {
+      const order = samples.find(
+        (o) => o.snapshot_ref === b.snapshot_ref,
+      )?.order_ref;
+      if (!order) fault(422, "INVALID_FIELD");
+      const result = runWorkflow(record.graph.definition, {
+        text: b.request_text || "Проверить заказ " + order,
+        orders: orders.filter((o) => o.order === order),
+        rows: rows.filter((o) => o.order_ref === order),
+        partial: s.partial,
+        stockConnected: !!d.skill.active_revision,
+      });
+      record.preview = id();
+      return { preview_id: record.preview, ...result };
+    }
+    if (action === "publish" && method === "POST") {
+      if (
+        !record.preview ||
+        b.preview_id !== record.preview ||
+        b.expected_published_revision !== record.published.revision
+      )
+        fault(409, "CHECK_REQUIRED");
+      record.preview = null;
+      return (record.published = {
+        ...structuredClone(record.graph),
+        revision: record.published.revision + 1,
+      });
+    }
+    fault(404, "OBJECT_NOT_FOUND");
+  }
   if (path.includes("/response-flows/")) {
     if (path.endsWith("/draft")) {
       d.graph = {
@@ -888,6 +1010,7 @@ export function mockPlugin() {
             t: "alpha",
             role: "manager",
             epoch: 1,
+            sessionRef: id(),
             csrf: id(),
             keys: new Map(),
           };

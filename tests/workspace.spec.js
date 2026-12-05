@@ -18,11 +18,13 @@ test("Alpha: история, инструменты, исправление и �
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Вся история", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Поиск по системе" }).click();
   await expect(
-    page.getByRole("dialog").getByText("Сверка платёжных статусов"),
+    page
+      .getByRole("region", { name: "Результаты поиска" })
+      .getByText("Сверка платёжных статусов"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await page.keyboard.press("Escape");
   await page
     .getByRole("button", { name: "Разобрать заказы", exact: true })
     .click();
@@ -108,19 +110,15 @@ test("Beta: склад, публикация графа и модель", async 
   test.setTimeout(60000);
   await persona(page, "beta-owner");
   await page.getByRole("button", { name: "Настройки магазина" }).click();
-  await page.getByRole("tab", { name: "Подключения" }).click();
-  await page
-    .getByRole("button", { name: "Проверить и подключить склад" })
-    .click();
-  await expect(page.getByText("Подключён", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Сценарий" }).click();
+  await page.getByLabel("Рабочий процесс").selectOption("order_triage");
   const editor = page.getByLabel("Редактируемый узел"),
     verify = page.getByRole("button", { name: "Проверить черновик" }),
     publish = page.getByRole("button", { name: "Опубликовать", exact: true });
   await verify.click();
   await expect(publish).toBeEnabled();
-  await page.getByText("Добавить узел", { exact: true }).click();
   async function add(kind, ref) {
+    await page.getByText("Добавить узел", { exact: true }).click();
     await page
       .getByRole("button", { name: "Добавить · " + kind, exact: true })
       .click();
@@ -131,6 +129,10 @@ test("Beta: склад, публикация графа и модель", async 
     return id;
   }
   const read = await add("Чтение", "warehouse_available");
+  await page
+    .getByRole("button", { name: "Проверить и подключить склад" })
+    .click();
+  await expect(page.getByText("Подключён", { exact: true })).toBeVisible();
   await expect(publish).toBeDisabled();
   const cond = await add("Условие", "warehouse_available");
   const manual = await add("Ответ", "manual_review");
@@ -167,13 +169,18 @@ test("Beta: склад, публикация графа и модель", async 
         .locator(".scroll-area")
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
-    expect(geometry.gap).toBeGreaterThanOrEqual(15);
+    if (width >= 1024) expect(geometry.gap).toBeGreaterThanOrEqual(15);
+    else {
+      const inspector = await page.locator(".workflow-inspector").boundingBox();
+      expect(inspector.x).toBeGreaterThanOrEqual(0);
+      expect(inspector.y + inspector.height).toBeLessThanOrEqual(801);
+    }
   }
   await publish.click();
   await expect(
     page.getByRole("status").filter({ hasText: "Опубликована версия" }),
   ).toBeVisible();
-  await page.getByRole("tab", { name: "Подключения" }).click();
+  await page.getByRole("tab", { name: "ИИ-провайдеры" }).click();
   await page.getByLabel("Ключ", { exact: true }).fill("fixture");
   await page
     .getByRole("button", { name: "Проверить и подключить модель" })

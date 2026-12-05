@@ -104,7 +104,9 @@
                 class="absolute bottom-0.5 left-0 top-5 w-px bg-line"
               />{/if}
             <TimelineTitle class="flex flex-wrap items-baseline gap-x-3">
-              <span>{names[step.stage_code] || step.stage_code}</span>
+              <span>
+                {step.step_label || names[step.stage_code] || step.stage_code}
+              </span>
               <span
                 class={[
                   "whitespace-nowrap text-xs",
@@ -122,6 +124,9 @@
                   )}{/if}
               </span>
             </TimelineTitle>
+            {#if step.model}<small class="font-mono text-xs text-mute">
+                {step.model} · демо
+              </small>{/if}
             {#if step.server}<TimelineDescription
                 class="font-mono text-[11px] leading-relaxed text-mute [overflow-wrap:anywhere]"
               >

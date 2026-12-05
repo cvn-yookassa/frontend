@@ -68,6 +68,7 @@ test("Граф — конфликт черновиков двух вкладок
     await tab.goto("/");
     await tab.getByRole("button", { name: "Настройки магазина" }).click();
     await tab.getByRole("tab", { name: "Сценарий" }).click();
+    await tab.getByLabel("Рабочий процесс").selectOption("order_triage");
     await tab.getByLabel("Редактируемый узел").waitFor();
   }
   await page.getByRole("button", { name: "Сохранить черновик графа" }).click();
